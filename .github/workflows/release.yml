@@ -1,0 +1,241 @@
+name: Publish Release
+
+# Requires repository secrets: SIGNING_KEY (base64 upload keystore), KEY_STORE_PASSWORD, KEY_PASSWORD, SENTRY_DSN, and
+# EXPECTED_CERT_SHA256 (SHA-256 digest, or a prefix of at least 16 hex chars, of the upload certificate).
+# Optional: SENTRY_AUTH_TOKEN + SENTRY_ORG + SENTRY_PROJECT upload the R8 mapping and native symbols for this release.
+# The tag must already exist; the workflow builds exactly that tag.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Git tag to build and publish (e.g., v1.5.0-beta.1 or v1.5.0)'
+        required: true
+      release_name:
+        description: 'Release title (e.g., Mixtape Beta 1.5.0)'
+        required: true
+      release_notes:
+        description: 'Changelog / release notes (empty = generated from commits)'
+        required: false
+        default: ''
+      prerelease:
+        description: 'Mark as pre-release (Mixtape is in beta; tags containing "-" are always pre-releases)'
+        type: boolean
+        default: true
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: ${{ vars.USE_BLACKSMITH == 'true' && '16' || '4' }}
+  GRADLE_MAX_WORKERS: ${{ vars.USE_BLACKSMITH == 'true' && '16' || '4' }}
+  GRADLE_HEAP: ${{ vars.USE_BLACKSMITH == 'true' && '-Xmx10g' || '-Xmx6g' }}
+  KOTLIN_HEAP: ${{ vars.USE_BLACKSMITH == 'true' && '-Xmx4g' || '-Xmx3g' }}
+  GRADLE_VERSION: '9.6.1'
+  NINJA_STATUS: "[%f/%t %es] "
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPILERCHECK: content
+  CCACHE_BASEDIR: ${{ github.workspace }}
+
+jobs:
+  tests:
+    name: Unit tests (release gate)
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag_name }}
+          fetch-depth: 1
+
+      - name: Verify tag matches versionName
+        env:
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          VERSION=$(grep 'versionName = ' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          [ -n "$VERSION" ] || { echo "::error::versionName not found in app/build.gradle.kts"; exit 1; }
+          case "$TAG" in
+            "v$VERSION"|"v$VERSION-"*) ;;
+            *) echo "::error::tag $TAG does not match versionName $VERSION (expected v$VERSION or v$VERSION-beta.N)"; exit 1 ;;
+          esac
+
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Ensure debug keystore
+        run: |
+          [ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Run unit tests
+        run: >-
+          gradle :app:testDebugUnitTest
+          -Dorg.gradle.jvmargs="${GRADLE_HEAP} -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g"
+          -Dkotlin.daemon.jvmargs="${KOTLIN_HEAP} -XX:+UseParallelGC"
+          --parallel --build-cache --max-workers="${GRADLE_MAX_WORKERS}" --stacktrace
+
+  build:
+    name: Build release APK
+    needs: tests
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    env:
+      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+      STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+      SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+      SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag_name }}
+          fetch-depth: 1
+
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Cache Android build cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/build-cache
+          key: ${{ runner.os }}-android-build-cache-${{ hashFiles('gradle/libs.versions.toml', '**/build.gradle.kts') }}
+          restore-keys: ${{ runner.os }}-android-build-cache-
+
+      - name: Setup ccache for NDK C/C++
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ runner.os }}-ndk-release
+          max-size: 500M
+          update-package-index: true
+
+      - name: Cache CMake/NDK .cxx build state
+        uses: actions/cache@v4
+        with:
+          path: app/.cxx
+          key: ${{ runner.os }}-cxx-release-${{ hashFiles('app/src/main/cpp/CMakeLists.txt', 'app/src/main/cpp/**/*.cpp', 'app/src/main/cpp/**/*.h', 'app/build.gradle.kts') }}
+
+      - name: Decode release keystore
+        run: |
+          # Never publish without the real key: a debug-signed release would block every future update.
+          [ -n "$SIGNING_KEY" ] || { echo "::error::SIGNING_KEY secret is not set"; exit 1; }
+          echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Ensure debug keystore
+        run: |
+          [ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Build release APK
+        run: >-
+          gradle :app:assembleRelease
+          -Dorg.gradle.jvmargs="${GRADLE_HEAP} -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g"
+          -Dkotlin.daemon.jvmargs="${KOTLIN_HEAP} -XX:+UseParallelGC"
+          --parallel --build-cache --max-workers="${GRADLE_MAX_WORKERS}" --profile --stacktrace
+
+      - name: Print slowest Gradle tasks
+        if: always()
+        run: python3 .github/scripts/slowest-gradle-tasks.py "Release APK"
+
+      - name: Stage APK
+        run: |
+          set -euo pipefail
+          VERSION=$(grep 'versionName = ' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          mkdir -p final_apk
+          cp app/build/outputs/apk/release/app-release.apk "final_apk/Mixtape-beta(${VERSION})universal.apk"
+          ls -lh final_apk/
+
+      - name: Upload staged APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-apk
+          path: final_apk/*.apk
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Verify & Publish Release
+    needs: build
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    permissions:
+      contents: write
+    steps:
+      - name: Download release APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-apk
+          path: final_apk
+
+      - name: Verify APK signatures + publish checksums
+        env:
+          EXPECTED_CERT_SHA256: ${{ secrets.EXPECTED_CERT_SHA256 }}
+        run: |
+          # Never publish a package the installer will reject as invalid, and never ship an APK signed by the wrong
+          # key. apksigner verify only proves *a* signature is valid, not whose it is, so the signer certificate
+          # digest is pinned too. There is deliberately no default: an unset pin fails the release.
+          SDKROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(find "$SDKROOT/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | head -n1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under $SDKROOT, refusing to publish unverified APKs"
+            exit 1
+          fi
+          EXPECTED="$(echo "$EXPECTED_CERT_SHA256" | tr 'A-F' 'a-f')"
+          if [ "${#EXPECTED}" -lt 16 ]; then
+            echo "::error::EXPECTED_CERT_SHA256 secret is missing or shorter than 16 hex characters"
+            exit 1
+          fi
+          for apk in final_apk/*.apk; do
+            echo "Verifying $apk ..."
+            "$APKSIGNER" verify --print-certs "$apk" > /dev/null || { echo "::error::APK failed signature verification: $apk"; exit 1; }
+            CERT_SHA=$("$APKSIGNER" verify --print-certs "$apk" 2>/dev/null | grep -i 'SHA-256 digest' | head -n1 | awk '{print $NF}' | tr 'A-F' 'a-f')
+            if [ -z "$CERT_SHA" ]; then
+              echo "::error::Could not read signing certificate digest for $apk"; exit 1
+            fi
+            case "$CERT_SHA" in
+              ${EXPECTED}*) echo "Signer cert OK: $CERT_SHA" ;;
+              *) echo "::error::$apk signed by unexpected certificate ($CERT_SHA); expected prefix ${EXPECTED}"; exit 1 ;;
+            esac
+          done
+          echo "All APK signatures valid and match the pinned certificate."
+          (cd final_apk && sha256sum *.apk > SHA256SUMS.txt)
+          cat final_apk/SHA256SUMS.txt
+
+      - name: Prepare release notes
+        env:
+          NOTES: ${{ inputs.release_notes }}
+        run: printf "%s\n" "$NOTES" > release_body.md
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ inputs.tag_name }}
+          name: ${{ inputs.release_name }}
+          body_path: release_body.md
+          generate_release_notes: ${{ inputs.release_notes == '' }}
+          files: |
+            final_apk/*.apk
+            final_apk/SHA256SUMS.txt
+          draft: false
+          prerelease: ${{ inputs.prerelease || contains(inputs.tag_name, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
