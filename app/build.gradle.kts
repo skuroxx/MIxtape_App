@@ -205,7 +205,7 @@ dependencies {
   implementation("dev.chrisbanes.haze:haze:2.1.0")
   implementation("dev.chrisbanes.haze:haze-glass:2.1.0")
   // Palette: colour extraction for the fluid-mesh fallback on Android 12 and older (see ui/applemusic)
-  implementation("androidx.palette:palette-ktx:1.0.0")
+  implementation("androidx.palette:palette-ktx:1.1.0")
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
