@@ -1,0 +1,197 @@
+name: Build Mixtape APK
+
+# Needs no secrets for the test and debug jobs. The release job additionally needs these repository secrets:
+#   SIGNING_KEY (base64 upload keystore), KEY_STORE_PASSWORD, KEY_PASSWORD,
+#   SENTRY_DSN (your own project), and optionally SENTRY_AUTH_TOKEN + SENTRY_ORG + SENTRY_PROJECT for mapping upload.
+# Set repository variable USE_BLACKSMITH=true to run on blacksmith runners; otherwise ubuntu-latest is used.
+# The repo has no gradlew, so Gradle is installed by setup-gradle at the version in gradle-wrapper.properties.
+
+on:
+  push:
+    branches: [ main, master ]
+    paths-ignore:
+      - '**.md'
+  pull_request:
+    branches: [ main, master ]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      build_only:
+        description: Build the APK without running unit tests
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: ${{ vars.USE_BLACKSMITH == 'true' && '16' || '4' }}
+  GRADLE_MAX_WORKERS: ${{ vars.USE_BLACKSMITH == 'true' && '16' || '4' }}
+  GRADLE_HEAP: ${{ vars.USE_BLACKSMITH == 'true' && '-Xmx10g' || '-Xmx6g' }}
+  KOTLIN_HEAP: ${{ vars.USE_BLACKSMITH == 'true' && '-Xmx4g' || '-Xmx3g' }}
+  GRADLE_VERSION: '9.6.1'
+  NINJA_STATUS: "[%f/%t %es] "
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPILERCHECK: content
+  CCACHE_BASEDIR: ${{ github.workspace }}
+
+jobs:
+  unit-tests:
+    name: Unit Tests
+    if: ${{ !inputs.build_only }}
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Ensure debug keystore
+        run: |
+          # debug.keystore is gitignored but the debug signing config points at it.
+          [ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Run unit tests
+        run: >-
+          gradle :app:testDebugUnitTest
+          -Dorg.gradle.jvmargs="${GRADLE_HEAP} -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g"
+          -Dkotlin.daemon.jvmargs="${KOTLIN_HEAP} -XX:+UseParallelGC"
+          --parallel --build-cache --max-workers="${GRADLE_MAX_WORKERS}" --profile --stacktrace
+
+      - name: Print slowest Gradle tasks
+        if: always()
+        run: python3 .github/scripts/slowest-gradle-tasks.py "Tests"
+
+      - name: Upload unit test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-results
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+
+  build:
+    name: Build APK
+    runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    env:
+      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Cache Android build cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/build-cache
+          key: ${{ runner.os }}-android-build-cache-${{ hashFiles('gradle/libs.versions.toml', '**/build.gradle.kts') }}
+          restore-keys: ${{ runner.os }}-android-build-cache-
+
+      - name: Setup ccache for NDK C/C++
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ runner.os }}-ndk-release
+          max-size: 500M
+          update-package-index: true
+
+      - name: Cache CMake/NDK .cxx build state
+        uses: actions/cache@v4
+        with:
+          path: app/.cxx
+          key: ${{ runner.os }}-cxx-release-${{ hashFiles('app/src/main/cpp/CMakeLists.txt', 'app/src/main/cpp/**/*.cpp', 'app/src/main/cpp/**/*.h', 'app/build.gradle.kts') }}
+
+      - name: Ensure debug keystore
+        run: |
+          [ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Decode release keystore
+        if: ${{ env.SIGNING_KEY != '' }}
+        run: |
+          # The release guard in app/build.gradle.kts refuses to build without these and never falls back to the debug key.
+          echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      # Release (R8 + resource shrinking, signed) when the signing secret exists; otherwise a debug build that still
+      # compiles everything, so pull requests from forks are checked too.
+      - name: Build APK
+        env:
+          STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+          BUILD_TASK: ${{ env.SIGNING_KEY != '' && ':app:assembleRelease' || ':app:assembleDebug' }}
+        run: >-
+          gradle "$BUILD_TASK"
+          -Dorg.gradle.jvmargs="${GRADLE_HEAP} -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g"
+          -Dkotlin.daemon.jvmargs="${KOTLIN_HEAP} -XX:+UseParallelGC"
+          --parallel --build-cache --max-workers="${GRADLE_MAX_WORKERS}" --profile --stacktrace
+
+      - name: Print slowest Gradle tasks
+        if: always()
+        run: python3 .github/scripts/slowest-gradle-tasks.py "APK"
+
+      - name: Stage APK
+        id: prep_apk
+        run: |
+          mkdir -p final_apk
+          VERSION=$(grep 'versionName = ' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          [ -n "$VERSION" ] || { echo "::error::versionName not found in app/build.gradle.kts"; exit 1; }
+          KIND=$([ -n "$SIGNING_KEY" ] && echo release || echo debug)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "kind=$KIND" >> "$GITHUB_OUTPUT"
+          cp app/build/outputs/apk/$KIND/app-$KIND.apk "final_apk/Mixtape-v${VERSION}-${KIND}.apk"
+          ls -lh final_apk/
+
+      - name: Verify APK signature
+        run: |
+          SDKROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER=$(find "$SDKROOT/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | head -n1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::warning::apksigner not found under $SDKROOT, skipping signature verification"
+          else
+            for apk in final_apk/*.apk; do
+              echo "Verifying $apk ..."
+              "$APKSIGNER" verify --print-certs "$apk" > /dev/null || { echo "::error::APK failed signature verification: $apk"; exit 1; }
+            done
+            echo "All APK signatures valid."
+          fi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Mixtape-v${{ steps.prep_apk.outputs.version }}-${{ steps.prep_apk.outputs.kind }}-APK
+          path: final_apk/*.apk
+          if-no-files-found: error
