@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>po_token</title></head>
+<body>
+<script>
+/*
+ * Minimal BotGuard runner. Loaded off-screen via file:///android_asset/po_token.html.
+ * Kotlin drives it in two calls:
+ *   1) window.runBotGuard(challengeScript, program, interpreterId)
+ *        -> AndroidBridge.onTokenGenerated(<botguard response / integrity request>)
+ *   2) window.mintPoToken(integrityTokenB64Url, identifier)
+ *        -> AndroidBridge.onTokenGenerated(<poToken bound to identifier>)
+ * Any failure goes to AndroidBridge.onError(message).
+ */
+(function () {
+  var snapshotFn = null;
+  var webPoSignalOutput = [];
+
+  function ok(v) { AndroidBridge.onTokenGenerated(String(v)); }
+  function fail(e) { AndroidBridge.onError(String((e && e.message) || e)); }
+
+  function b64uToU8(s) {
+    s = String(s).replace(/-/g, '+').replace(/_/g, '/').replace(/\./g, '=');
+    while (s.length % 4) s += '=';
+    var bin = atob(s), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function u8ToB64u(u8) {
+    var bin = '';
+    for (var i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_');
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  async function start(challengeScript, program, interpreterId) {
+    // Inject the interpreter; an inline script runs synchronously when appended.
+    var el = document.createElement('script');
+    el.textContent = challengeScript;
+    document.head.appendChild(el);
+
+    var bgGlobal = (interpreterId && window[interpreterId]) || window.botguard;
+    if (!bgGlobal) throw new Error('BotGuard global not found: ' + interpreterId);
+
+    if (typeof bgGlobal.a === 'function') {
+      // Current interpreter shape: vm.a(program, cb, true, undefined, noop, [[], []])
+      await new Promise(function (resolve, reject) {
+        try {
+          bgGlobal.a(program, function (asyncSnapshot) { snapshotFn = asyncSnapshot; resolve(); },
+                     true, undefined, function () {}, [[], []]);
+        } catch (e) { reject(e); }
+      });
+    } else if (typeof bgGlobal.bg === 'function') {
+      // Legacy shape: new bg(program, cb).invoke(cb, true)
+      var instance = new bgGlobal.bg(program, function (fn) { if (fn) snapshotFn = fn; });
+      if (typeof instance.invoke === 'function') {
+        await instance.invoke(function (fn) { if (fn) snapshotFn = fn; }, true);
+      }
+      for (var i = 0; i < 40 && !snapshotFn; i++) await sleep(50);
+    } else {
+      throw new Error('Unsupported BotGuard interpreter shape');
+    }
+    if (typeof snapshotFn !== 'function') throw new Error('BotGuard snapshot function missing');
+    return await snapshotFn({ webPoSignalOutput: webPoSignalOutput });
+  }
+
+  window.runBotGuard = function (challengeScript, program, interpreterId) {
+    try { start(challengeScript, program, interpreterId).then(ok, fail); } catch (e) { fail(e); }
+  };
+
+  window.mintPoToken = function (integrityToken, identifier) {
+    (async function () {
+      var getMinter = webPoSignalOutput[0];
+      if (typeof getMinter !== 'function') throw new Error('PO minter unavailable');
+      var minter = await getMinter(b64uToU8(integrityToken));
+      if (typeof minter !== 'function') throw new Error('PO minter invalid');
+      var res = await minter(new TextEncoder().encode(String(identifier)));
+      return u8ToB64u(res);
+    })().then(ok, fail);
+  };
+})();
+</script>
+</body>
+</html>

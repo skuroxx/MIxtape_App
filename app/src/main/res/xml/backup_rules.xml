@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Auto Backup (API <= 30). Everything not excluded here is backed up: DataStore "pulsetube_prefs" (UI/audio settings),
+  Room databases (library, playlists, queue). Credentials and session-derived data are excluded below.
+-->
+<full-backup-content>
+    <!-- Apple/Tidal developer tokens + storefront (per-install credentials) -->
+    <exclude domain="sharedpref" path="canvas_credentials.xml" />
+    <exclude domain="sharedpref" path="spotify_session.xml" />
+    <exclude domain="sharedpref" path="youtube_account_session.xml" />
+    <!-- Cached remote player config (session/ETag-derived, refetched on demand) -->
+    <exclude domain="sharedpref" path="innertubex_player_config.xml" />
+</full-backup-content>

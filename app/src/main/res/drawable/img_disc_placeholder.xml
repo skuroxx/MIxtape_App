@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Skeleton cover: dark tile with a flat grey disc, shown while a cover loads or when a song has none -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <path
+        android:fillColor="#3C3D40"
+        android:pathData="M0,0h96v96h-96z" />
+    <path
+        android:fillColor="#58595D"
+        android:pathData="M48,17A31,31 0 1,1 48,79A31,31 0 1,1 48,17Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#3C3D40"
+        android:strokeWidth="2.4"
+        android:pathData="M48,36A12,12 0 1,1 48,60A12,12 0 1,1 48,36Z" />
+    <path
+        android:fillColor="#3C3D40"
+        android:pathData="M48,45A3,3 0 1,1 48,51A3,3 0 1,1 48,45Z" />
+</vector>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Benchmarking overlay: merged ONLY into the "minified" build type (release-like, debug-signed), never into "release".
+  profileable lets Macrobenchmark and Perfetto profile this R8-minified build without making it debuggable.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <profileable
+            android:shell="true"
+            tools:targetApi="q" />
+    </application>
+</manifest>

@@ -1,0 +1,6 @@
+{
+  "name": "PulseTube",
+  "description": "High-fidelity music streaming app powered by InnerTubeX, Media3 ExoPlayer, Kotlin, and Java",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
