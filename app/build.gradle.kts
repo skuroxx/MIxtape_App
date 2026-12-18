@@ -47,8 +47,8 @@ android {
     buildConfigField("String", "GITHUB_UPDATE_REPO", "\"$githubUpdateRepo\"")
     buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
     targetSdk = 37
-    versionCode = 7
-    versionName = "1.5.0"
+    versionCode = 8
+    versionName = "1.5.1"
 
     externalNativeBuild {
       cmake {
