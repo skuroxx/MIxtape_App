@@ -6,6 +6,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -205,7 +206,7 @@ fun PlayerBackdrop(
             .size(artworkResPx.coerceAtMost(1080))
             .allowRgb565(caps.isLowRam)
             .apply { if (heroUrl.isNotBlank() && lastHeroCacheKey != null && lastHeroTrackUrl == url) placeholderMemoryCacheKey(lastHeroCacheKey) }
-            .crossfade(240)
+            .crossfade(MxMotion.ARTWORK_MS)
             .build()
     }
     val blurModel = remember(url) {
@@ -235,7 +236,7 @@ fun PlayerBackdrop(
             }
     ) {
         val coverW = maxWidth
-        val cover = maxHeight * 0.58f
+        val cover = edgeArtHeightDp(maxWidth.value, maxHeight.value).dp
 
         // 2. fluid colour blobs (static gradient wash when static mode is on)
         Box(
@@ -268,20 +269,29 @@ fun PlayerBackdrop(
             }
         )
 
-        // 3. blurred cover (RenderEffect blur needs Android 12+ and capable GPU/RAM; omitted on low-RAM & solid mode)
+        // 3. the soft glowing layer behind the cover (RenderEffect blur needs Android 12+ and a capable GPU/RAM; omitted
+        //    on low-RAM & solid mode). Ratios live in AmbientBackdropSpec: 1.5x enlarged, blurred by 16 % of the
+        //    screen's shorter side, saturation 1.25, then a 30 % black scrim so text on top stays readable.
         if (!staticMode && caps.canUseRenderEffectBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+            val ambientBlur = remember(configuration.screenWidthDp, configuration.screenHeightDp) {
+                AmbientBackdropSpec.blurRadiusDp(minOf(configuration.screenWidthDp, configuration.screenHeightDp).toFloat()).dp
+            }
             AsyncImage(
                 model = blurModel,
                 onSuccess = { state -> lastBlurCacheKey = state.result.memoryCacheKey },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                colorFilter = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.2f) }) },
+                colorFilter = remember {
+                    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(AmbientBackdropSpec.SATURATION) })
+                },
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }
-                    .blur(20.dp)
-                    .alpha(0.26f)
+                    .graphicsLayer { scaleX = AmbientBackdropSpec.SCALE; scaleY = AmbientBackdropSpec.SCALE }
+                    .blur(ambientBlur)
+                    .alpha(AmbientBackdropSpec.LAYER_ALPHA)
             )
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = AmbientBackdropSpec.SCRIM_ALPHA)))
         }
 
         // 4. the cover itself

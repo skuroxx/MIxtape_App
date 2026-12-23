@@ -387,6 +387,13 @@ class ModuleManager(
 
                 if (!trusted) api.markProfileVerified(extracted.profileId)
 
+                val reportedBps = extracted.bitrate ?: 0
+                if (!isHls && !isDash && com.example.audio.isImplausibleBitrate(reportedBps)) {
+                    api.reportPlaybackFailure(videoId, extracted.profileId)
+                    lastFailure = "YouTube ${extracted.clientName} returned a broken stream (${reportedBps / 1000} kbps)."
+                    return@repeat
+                }
+
                 val rawMime = extracted.mimeType?.takeIf { it.isNotBlank() } ?: "audio/webm"
                 val fullMime = buildString {
                     append(rawMime)

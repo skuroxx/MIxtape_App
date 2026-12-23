@@ -12,6 +12,7 @@ class CanvasCredentialsStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("canvas_credentials", Context.MODE_PRIVATE)
 
     var appleDeveloperToken: String? get() = prefs.getString("apple", null); set(v) = put("apple", v)
+    var appleWebToken: String? get() = prefs.getString("apple_web", null); set(v) = put("apple_web", v)
     var tidalToken: String? get() = prefs.getString("tidal", null); set(v) = put("tidal", v)
     var storefront: String get() = prefs.getString("storefront", "us") ?: "us"; set(v) = put("storefront", v)
     var countryCode: String get() = prefs.getString("country", "US") ?: "US"; set(v) = put("country", v)
@@ -113,7 +114,12 @@ object CanvasServices {
                     lyricsEnabled = { spotifyLyricsEnabled }
                 )
                     .also { spotifyProviderInstance = it },
-                Gated(AppleMusicCanvasProvider(http, { creds.appleDeveloperToken }, { creds.storefront })) { animatedEnabled },
+                Gated(
+                    AppleMusicCanvasProvider(
+                        http, { creds.appleDeveloperToken }, { creds.storefront },
+                        loadToken = { creds.appleWebToken }, saveToken = { creds.appleWebToken = it }
+                    )
+                ) { animatedEnabled },
                 Gated(AppleMusicM8tecCanvasProvider(http)) { animatedEnabled },
                 Gated(TidalCanvasProvider(http, { creds.tidalToken }, { creds.countryCode })) { animatedEnabled }
             ),

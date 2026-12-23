@@ -36,6 +36,7 @@ internal class InnerTunePlayerModule(
                     it.approxDurationMs?.toLongOrNull() ?: 0L
                 )
             }
+            .filterNot { com.example.audio.isImplausibleBitrate(it.bitrateBps) }
             .toMutableList()
 
         repeat(minOf(3, remaining.size)) {

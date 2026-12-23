@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.ui.graphics.luminance
+import com.example.data.model.displayArtists
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.offset
 import kotlinx.coroutines.launch
@@ -18,8 +20,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.shape.RoundedCornerShape as RR
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -44,11 +44,9 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -61,7 +59,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -74,13 +71,12 @@ val LiquidMiniPlayerHeight = 72.dp
 /** Vertical room the mini player takes in the layout: its height plus the gap above the tab row. */
 val LiquidMiniPlayerReservedHeight = LiquidMiniPlayerHeight + 8.dp
 
-private val MiniShape = RoundedCornerShape(30.dp)
+private val MiniShape = RoundedCornerShape(percent = 50)
 
 /**
  * Frosted-glass mini player (v65, matches the reference screenshots): a wide rounded panel with real Haze blur over the
  * content behind it, a song-tinted hairline instead of a white ring, the same cover as the full player on the left,
- * title + artist, then previous / a round glass play button / next. Playback progress is a thin line along the bottom
- * edge, drawn in the draw phase only so the bar never recomposes per tick.
+ * title + artist, then previous / a round glass play button / next. No seek or progress line.
  *
  * With Material 3 Expressive on, the original solid tonal bar is kept.
  */
@@ -108,13 +104,7 @@ fun LiquidGlassMiniPlayer(
     val coverOpensLyrics = com.example.ui.theme.LocalMiniPlayerCoverLyrics.current
     val swipeThresholdPx = with(density) { 52.dp.toPx() }
     val downThresholdPx = with(density) { 42.dp.toPx() }
-    val live: State<PlaybackState>? = livePlayback?.collectAsStateWithLifecycle()
-    val progress: () -> Float = {
-        val p = live?.value ?: playbackState
-        if (p.durationMs > 0L) (p.positionMs.toFloat() / p.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    }
-
-    val material3Ui = com.example.ui.theme.LocalMaterial3Ui.current
+    val material3Ui = false // clear glass in every theme
     val m3Bg = MaterialTheme.colorScheme.surfaceContainerHigh
     val m3Track = MaterialTheme.colorScheme.surfaceVariant
     val m3Primary = MaterialTheme.colorScheme.primary
@@ -122,8 +112,11 @@ fun LiquidGlassMiniPlayer(
     val m3OnSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val m3PrimaryContainer = MaterialTheme.colorScheme.primaryContainer
     val m3OnPrimaryContainer = MaterialTheme.colorScheme.onPrimaryContainer
-    val shape = if (material3Ui) RoundedCornerShape(18.dp) else MiniShape
+    val shape = MiniShape
     val albumColors = com.example.ui.theme.LocalAlbumColorState.current
+    // white on dark glass, black on light glass
+    val glassInk = MaterialTheme.colorScheme.onSurface
+    val lightGlass = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val progressFallback = MaterialTheme.colorScheme.primary
 
     // Drag the whole bar with the finger through a rubber band (growing resistance); on release it springs back with
@@ -137,10 +130,10 @@ fun LiquidGlassMiniPlayer(
         val fromX = dragX
         val fromY = dragY
         scope.launch {
-            animate(fromX, 0f, animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium)) { v, _ -> dragX = v }
+            animate(fromX, 0f, animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium)) { v, _ -> dragX = v }
         }
         scope.launch {
-            animate(fromY, 0f, animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium)) { v, _ -> dragY = v }
+            animate(fromY, 0f, animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium)) { v, _ -> dragY = v }
         }
     }
 
@@ -195,44 +188,11 @@ fun LiquidGlassMiniPlayer(
                         .background(m3Bg)
                 } else {
                     // real frosted glass over the content behind the dock; falls back to smoked glass on weak devices
-                    Modifier.hazeFrosted(hazeState, shape, blurDp = 24)
+                    Modifier.hazeFrosted(hazeState, shape, blurDp = 2, clear = true)
                 }
             )
-            .drawBehind {
-                if (material3Ui) {
-                    val h = 3.dp.toPx()
-                    val y = size.height - h
-                    drawRect(m3Track, topLeft = androidx.compose.ui.geometry.Offset(0f, y), size = Size(size.width, h))
-                    val w = size.width * progress()
-                    if (w > 0f) {
-                        drawRect(m3Primary, topLeft = androidx.compose.ui.geometry.Offset(0f, y), size = Size(w, h))
-                    }
-                } else {
-                    // thin progress line along the bottom edge, inset from the rounded corners
-                    val inset = 24.dp.toPx()
-                    val lineH = 2.dp.toPx()
-                    val y = size.height - 6.dp.toPx()
-                    val full = (size.width - inset * 2f).coerceAtLeast(0f)
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = 0.10f),
-                        topLeft = androidx.compose.ui.geometry.Offset(inset, y),
-                        size = Size(full, lineH),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(lineH / 2f)
-                    )
-                    val w = full * progress()
-                    if (w > 0f) {
-                        val accent = albumColors?.animatedAccent?.value ?: progressFallback
-                        drawRoundRect(
-                            color = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.45f).copy(alpha = 0.92f),
-                            topLeft = androidx.compose.ui.geometry.Offset(inset, y),
-                            size = Size(w, lineH),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(lineH / 2f)
-                        )
-                    }
-                }
-            }
             .clickable(interactionSource = interaction, indication = null, onClick = onExpand)
-            .padding(start = if (material3Ui) 8.dp else 10.dp, end = if (material3Ui) 6.dp else 12.dp)
+            .padding(start = if (material3Ui) 8.dp else 10.dp, end = if (material3Ui) 10.dp else 16.dp)
             .testTag("mini_player_bar"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -279,6 +239,9 @@ fun LiquidGlassMiniPlayer(
             label = "mini_glass_text"
         ) { shownTrack ->
             val err = playbackState.errorMessage?.takeIf { shownTrack.videoId == track.videoId }
+            // Same quiet retry line as Now Playing ("Reconnecting, attempt 2 of 4"), never next to a hard error.
+            val retryNote = playbackState.statusMessage
+                ?.takeIf { err == null && playbackState.isBuffering && shownTrack.videoId == track.videoId }
             Column {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -288,23 +251,23 @@ fun LiquidGlassMiniPlayer(
                     MarqueeText(
                         text = shownTrack.title,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = if (material3Ui) FontWeight.Medium else FontWeight.SemiBold, fontSize = if (material3Ui) 16.sp else 17.sp),
-                        color = if (material3Ui) m3OnSurface else Color.White,
+                        color = if (material3Ui) m3OnSurface else glassInk,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (shownTrack.isExplicit) {
                         ExplicitBadge(
-                            containerColor = (if (material3Ui) m3OnSurface else Color.White).copy(alpha = 0.22f),
-                            contentColor = if (material3Ui) m3OnSurface else Color.White
+                            containerColor = (if (material3Ui) m3OnSurface else glassInk).copy(alpha = 0.22f),
+                            contentColor = if (material3Ui) m3OnSurface else glassInk
                         )
                     }
                 }
                 MarqueeText(
-                    text = err ?: shownTrack.artist,
+                    text = err ?: retryNote ?: displayArtists(shownTrack.artist),
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                     color = when {
                         err != null -> MaterialTheme.colorScheme.error
                         material3Ui -> m3OnSurfaceVariant
-                        else -> Color.White.copy(alpha = 0.62f)
+                        else -> glassInk.copy(alpha = 0.66f)
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -326,18 +289,18 @@ fun LiquidGlassMiniPlayer(
         ) {
             Icon(
                 imageVector = Icons.Rounded.SkipPrevious,
-                contentDescription = null,
-                tint = if (material3Ui) m3OnSurface else Color.White,
+                contentDescription = stringResource(R.string.cd_previous_track),
+                tint = if (material3Ui) m3OnSurface else glassInk,
                 modifier = Modifier.size(if (material3Ui) 26.dp else 30.dp)
             )
         }
 
         if (rememberDebouncedFlag(playbackState.isBuffering)) {
-            Box(Modifier.size(if (material3Ui) 40.dp else 56.dp).then(if (material3Ui) Modifier else Modifier.glassControl(androidx.compose.foundation.shape.CircleShape)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(if (material3Ui) 40.dp else 56.dp), contentAlignment = Alignment.Center) {
                 WavyLoadingIndicator(
                     size = 24.dp,
                     strokeWidth = 2.5.dp,
-                    color = if (material3Ui) m3Primary else Color.White,
+                    color = if (material3Ui) m3Primary else glassInk,
                     alwaysWavy = true
                 )
             }
@@ -346,12 +309,7 @@ fun LiquidGlassMiniPlayer(
                 onClick = onTogglePlayPause,
                 modifier = Modifier
                     .size(if (material3Ui) 40.dp else 56.dp)
-                    .then(
-                        if (material3Ui) Modifier
-                            .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(m3PrimaryContainer)
-                        else Modifier.glassControl(androidx.compose.foundation.shape.CircleShape)
-                    )
+                    .clip(androidx.compose.foundation.shape.CircleShape) // ripple shape only, no visible circle
                     .testTag("mini_player_play_pause")
             ) {
                 Icon(
@@ -361,7 +319,7 @@ fun LiquidGlassMiniPlayer(
                         else -> Icons.Rounded.PlayArrow
                     },
                     contentDescription = stringResource(R.string.cd_play_pause),
-                    tint = if (material3Ui) m3OnPrimaryContainer else Color.White,
+                    tint = if (material3Ui) m3OnSurface else glassInk,
                     modifier = Modifier
                         .size(if (material3Ui) 24.dp else 32.dp)
                         // A triangle's weight sits toward its flat side, so the bare glyph reads slightly left of
@@ -376,23 +334,17 @@ fun LiquidGlassMiniPlayer(
             }
         }
 
-        // next: folds away while docked
+        // next: stays beside play, also while docked next to the search circle
         IconButton(
             onClick = onSkipNext,
             modifier = Modifier
-                .layout { measurable, c ->
-                    val placeable = measurable.measure(c)
-                    val w = (placeable.width * (1f - compact())).toInt().coerceAtLeast(0)
-                    layout(w, placeable.height) { placeable.place(0, 0) }
-                }
-                .graphicsLayer { alpha = (1f - compact() * 1.6f).coerceIn(0f, 1f) }
                 .size(40.dp)
                 .testTag("mini_player_next")
         ) {
             Icon(
                 imageVector = Icons.Rounded.SkipNext,
                 contentDescription = stringResource(R.string.cd_next_track),
-                tint = if (material3Ui) m3OnSurface else Color.White,
+                tint = if (material3Ui) m3OnSurface else glassInk,
                 modifier = Modifier.size(if (material3Ui) 26.dp else 30.dp)
             )
         }

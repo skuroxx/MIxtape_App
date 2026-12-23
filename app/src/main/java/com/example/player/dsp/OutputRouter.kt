@@ -16,7 +16,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** One connected output device. [kind] is null for outputs we keep no profile for (HDMI, ...). */
-data class ConnectedOutput(val name: String, val type: Int, val kind: OutputKind?)
+data class ConnectedOutput(
+    val name: String,
+    val type: Int,
+    val kind: OutputKind?,
+    /** Stable across reconnects (see OutputSelection.keyOf): what a chosen output is remembered by. */
+    val key: String = ""
+) {
+    /** Whether it is an output to offer for music (not a call route, the earpiece or a system-internal sink). */
+    val selectable: Boolean get() = com.example.player.OutputSelection.isSelectable(type)
+}
 
 /**
  * Where the sound is going, and how we know.
@@ -93,7 +102,12 @@ object OutputRouter {
         try {
             val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.isSink }
             val connected = outputs.map {
-                ConnectedOutput(it.productName?.toString().orEmpty().ifBlank { "Unnamed device" }, it.type, kindOf(it.type))
+                ConnectedOutput(
+                    it.productName?.toString().orEmpty().ifBlank { "Unnamed device" },
+                    it.type,
+                    kindOf(it.type),
+                    com.example.player.outputKeyOf(it)
+                )
             }
             val reports = Build.VERSION.SDK_INT >= 33
             var androidTypes: IntArray? = null

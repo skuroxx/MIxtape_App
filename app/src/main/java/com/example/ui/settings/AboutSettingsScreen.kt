@@ -29,13 +29,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.canvas.CanvasServices
@@ -57,6 +55,7 @@ fun AboutSettingsScreen(
     var showDiagnostics by remember { mutableStateOf(false) }
     var showAppLicense by remember { mutableStateOf(false) }
     var showOpenSourceLicenses by remember { mutableStateOf(false) }
+    var showDisclaimer by remember { mutableStateOf(false) }
 
     if (showDiagnostics) {
         val spotifyAuth by CanvasServices.session(context).state.collectAsStateWithLifecycle()
@@ -146,11 +145,14 @@ fun AboutSettingsScreen(
         )
     }
 
+    val settingsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    SettingsFocusEffect(settingsListState)
     SettingSubscreenScaffold(
         title = "About",
         onBack = onBack
     ) { paddingValues ->
         LazyColumn(
+            state = settingsListState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
@@ -270,6 +272,22 @@ fun AboutSettingsScreen(
 
             item {
                 SettingRow(
+                    title = "Disclaimer",
+                    description = "Independent open-source project for educational and research use. No media hosting or brand affiliation.",
+                    leadingIcon = Icons.Default.Info,
+                    onClick = { showDisclaimer = true },
+                    trailing = {
+                        Text(
+                            text = "View",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                )
+            }
+
+            item {
+                SettingRow(
                     title = "App License (GPL-3.0)",
                     description = "GNU General Public License v3.0 — same license used by SimpMusic and LastWave",
                     leadingIcon = Icons.Default.Description,
@@ -300,6 +318,36 @@ fun AboutSettingsScreen(
                 )
             }
         }
+    }
+
+    if (showDisclaimer) {
+        AlertDialog(
+            onDismissRequest = { showDisclaimer = false },
+            title = { Text("Disclaimer") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = MIXTAPE_DISCLAIMER,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(MIXTAPE_DISCLAIMER))
+                        android.widget.Toast.makeText(context, "Disclaimer copied", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("Copy") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDisclaimer = false }) { Text("Close") }
+            }
+        )
     }
 
     if (showAppLicense) {
@@ -368,6 +416,14 @@ fun AboutSettingsScreen(
         )
     }
 }
+
+private val MIXTAPE_DISCLAIMER = """
+Mixtape is an independent, non-commercial, open-source music client created for learning and research.
+
+• No Affiliation: Mixtape is not connected to, sponsored by, endorsed by, or maintained by Google LLC, YouTube, YouTube Music, Spotify, Apple Inc., Last.fm, Discord Inc., or any related company.
+• No Hosted Media: Mixtape does not host, mirror, or redistribute copyrighted audio on private servers. Playback streams and track metadata are retrieved directly from publicly accessible services at runtime.
+• Trademarks: All brand names, icons, product names, and logos referenced in the app remain the property of their respective owners.
+""".trimIndent()
 
 private val APP_GPL3_NOTICE = """
 Mixtape Android Music Player

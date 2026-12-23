@@ -1,7 +1,10 @@
 package com.example.ui.components
 
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.animation.core.LinearEasing
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
+import com.example.data.model.displayArtists
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -11,7 +14,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,7 +36,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -195,25 +197,26 @@ fun AnimatedEqualizerBars(
         listOf(bar1, bar2, bar3)
     } else null
 
-    val staticHeights = remember { floatArrayOf(0.35f, 0.6f, 0.35f) }
-    Row(
-        modifier = modifier.height(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-        verticalAlignment = Alignment.Bottom
+    val staticHeights = remember { floatArrayOf(0.45f, 0.8f, 0.45f) }
+    // Optical alignment: the bars grow from the middle, so their visual weight stays on the centre line at every
+    // frame (bottom-anchored bars looked low), and the 14x16 footprint is centred even inside a bigger box.
+    androidx.compose.foundation.Canvas(
+        modifier = modifier
+            .wrapContentSize(Alignment.Center)
+            .size(width = 14.dp, height = 16.dp)
     ) {
+        val barWidth = 3.dp.toPx()
+        val gap = 2.5.dp.toPx()
         for (i in 0..2) {
-            val state = barStates?.get(i)
-            val fallback = staticHeights[i]
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
-                        scaleY = state?.value ?: fallback
-                    }
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(barColor)
+            // read in the draw phase only: animating never recomposes the row that hosts the bars
+            val fraction = barStates?.get(i)?.value ?: staticHeights[i]
+            val reach = if (i == 1) 1f else 0.78f
+            val barHeight = size.height * reach * (0.4f + 0.6f * fraction)
+            drawRoundRect(
+                color = barColor,
+                topLeft = androidx.compose.ui.geometry.Offset(i * (barWidth + gap), (size.height - barHeight) / 2f),
+                size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f)
             )
         }
     }
@@ -222,35 +225,33 @@ fun AnimatedEqualizerBars(
 @Composable
 fun ExplicitBadge(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    borderColor: Color = contentColor.copy(alpha = 0.34f),
+    @Suppress("UNUSED_PARAMETER") containerColor: Color = Color.Unspecified,
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+    @Suppress("UNUSED_PARAMETER") borderColor: Color = Color.Unspecified,
     size: Dp = 13.dp,
-    fontSize: TextUnit = 8.sp
+    @Suppress("UNUSED_PARAMETER") fontSize: TextUnit = 8.sp
 ) {
-    Box(
+    // One flat colour with the E punched out, so the row or player behind shows through the letter.
+    androidx.compose.foundation.Canvas(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(3.dp))
-            .background(containerColor)
-            .border(0.75.dp, borderColor, RoundedCornerShape(3.dp)),
-        contentAlignment = Alignment.Center
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .semantics { contentDescription = "Explicit" }
     ) {
-        Text(
-            text = "E",
-            color = contentColor,
-            fontSize = fontSize,
-            lineHeight = fontSize,
-            letterSpacing = 0.sp,
-            fontWeight = FontWeight.ExtraBold,
-            maxLines = 1,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = fontSize,
-                lineHeight = fontSize,
-                letterSpacing = 0.sp,
-                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
-            )
+        val s = this.size.minDimension
+        drawRoundRect(color = contentColor, cornerRadius = androidx.compose.ui.geometry.CornerRadius(s * 0.22f))
+        val stroke = s * 0.125f
+        fun bar(x: Float, y: Float, width: Float, height: Float) = drawRoundRect(
+            color = Color.Black,
+            topLeft = androidx.compose.ui.geometry.Offset(x * s, y * s),
+            size = androidx.compose.ui.geometry.Size(width, height),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(stroke * 0.2f),
+            blendMode = androidx.compose.ui.graphics.BlendMode.Clear
         )
+        bar(0.31f, 0.23f, stroke, s * 0.54f)
+        bar(0.31f, 0.23f, s * 0.40f, stroke)
+        bar(0.31f, 0.4375f, s * 0.35f, stroke)
+        bar(0.31f, 0.645f, s * 0.40f, stroke)
     }
 }
 
@@ -265,10 +266,13 @@ fun SongTitleWithExplicit(
     badgeSize: Dp = Dp.Unspecified,
     badgeFontSize: TextUnit = TextUnit.Unspecified,
     badgeContainerColor: Color = color.copy(alpha = 0.08f),
-    badgeContentColor: Color = color.copy(alpha = 0.78f),
+    badgeContentColor: Color = color.copy(alpha = 0.65f),
     textAlign: TextAlign? = null,
-    badgeSpace: Dp = 5.dp
+    badgeSpace: Dp = 5.dp,
+    /** Big titles: a name too long for one line slides sideways instead of being cut off. */
+    marquee: Boolean = false
 ) {
+    val slide = if (marquee || maxLines == 1) Modifier.mxMarquee() else Modifier
     if (!isExplicit) {
         Text(
             text = title,
@@ -277,7 +281,7 @@ fun SongTitleWithExplicit(
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
             textAlign = textAlign,
-            modifier = modifier
+            modifier = modifier.then(slide)
         )
         return
     }
@@ -304,7 +308,7 @@ fun SongTitleWithExplicit(
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
             textAlign = textAlign,
-            modifier = Modifier.weight(1f, fill = false)
+            modifier = slide.then(Modifier.weight(1f, fill = false))
         )
         ExplicitBadge(
             size = resolvedSize,
@@ -370,11 +374,11 @@ fun FlatSongRow(
             )
             Spacer(Modifier.height(1.dp))
             Text(
-                text = listOfNotNull(track.artist.takeIf { it.isNotBlank() }, trailingBadge).joinToString(" \u2022 "),
+                text = listOfNotNull(displayArtists(track.artist).takeIf { it.isNotBlank() }, trailingBadge).joinToString(" \u2022 "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Mx.mist,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
         }
         if (onMoreClick != null) {
@@ -456,19 +460,19 @@ fun TrackRowItem(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = track.artist,
+                        text = displayArtists(track.artist),
                         style = MaterialTheme.typography.bodyMedium,
                         color = Mx.mist,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier.weight(1f, fill = false).mxMarquee()
                     )
                     if (track.durationSeconds > 0) {
                         Text(
                             text = TrackMetadataFormatter.formatDurationSeconds(track.durationSeconds),
                             style = MaterialTheme.typography.bodySmall,
                             color = Mx.fog,
-                            maxLines = 1
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                     if (!trailingBadge.isNullOrBlank()) {
@@ -480,7 +484,7 @@ fun TrackRowItem(
                             modifier = Modifier
                                 .clip(MxShape.pill)
                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .padding(horizontal = 8.dp, vertical = 2.dp), overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -587,7 +591,8 @@ fun BrowseShelfCard(
             isExplicit = card.type == BrowseItemType.SONG && card.isExplicit,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
             color = if (isPlayingThis) Mx.accentText else Mx.ink,
-            maxLines = 2,
+            maxLines = 1,
+            marquee = true,
             badgeSize = 14.dp,
             badgeFontSize = 9.sp,
             textAlign = if (isArtist) TextAlign.Center else TextAlign.Start
@@ -607,7 +612,7 @@ fun BrowseShelfCard(
                 color = Mx.mist,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = if (isArtist) TextAlign.Center else TextAlign.Start
+                textAlign = if (isArtist) TextAlign.Center else TextAlign.Start, modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
         }
     }
@@ -622,11 +627,6 @@ fun MiniPlayerBar(
     modifier: Modifier = Modifier
 ) {
     val track = playbackState.currentTrack ?: return
-    val progress = if (playbackState.durationMs > 0L) {
-        (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
     val sharedAlbumColors = com.example.ui.theme.LocalAlbumColorState.current
     val fallbackAccentColor by com.example.ui.theme.rememberSongAccentColor(
         artworkUrl = if (sharedAlbumColors == null) track.thumbnailUrl else null,
@@ -649,28 +649,6 @@ fun MiniPlayerBar(
         shadowElevation = if (material3Ui) 6.dp else 14.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Hairline progress bar on top tinted to current song accent
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .background(Color.White.copy(alpha = 0.08f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .height(2.5.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    accentColor,
-                                    accentColor.copy(alpha = 0.65f)
-                                )
-                            )
-                        )
-                )
-            }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -707,11 +685,11 @@ fun MiniPlayerBar(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         // No "Resolving audio stream…" text any more: the spinner on the right already says it
-                        text = err ?: shownTrack.artist,
+                        text = err ?: displayArtists(shownTrack.artist),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (err != null) MaterialTheme.colorScheme.error else Color(0xFFAAAAAA),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                     )
                 }
                 }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mixtape note-M mark only, pure white. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="56dp"
+    android:height="46dp"
+    android:viewportWidth="230"
+    android:viewportHeight="185">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M83.3,25.2L137.3,49.0Q144.0,52.0 150.6,48.9L198.3,26.2Q224.0,14.0 224.0,42.5L224.0,98.0Q224.0,142.0 185.5,120.8L96.4,71.7Q86.0,66.0 86.0,77.8L86.0,143.0L58.0,143.0L58.0,41.6Q58.0,14.0 83.3,25.2ZM4,143C4,120.3557 22.3557,102 45,102C67.6443,102 86,120.3557 86,143C86,165.6443 67.6443,184 45,184C22.3557,184 4,165.6443 4,143Z" />
+</vector>

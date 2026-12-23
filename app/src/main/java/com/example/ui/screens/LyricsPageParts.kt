@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.playerInk
+import com.example.data.model.displayArtists
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
@@ -126,7 +128,7 @@ internal fun LyricsPageHeader(
                 ) {
                     com.example.ui.components.MarqueeText(
                         text = track.title,
-                        color = Color.White,
+                        color = playerInk,
                         style = androidx.compose.material3.MaterialTheme.typography.titleMedium.copy(
                             fontFamily = com.example.ui.theme.MontserratFamily,
                             fontSize = 18.5.sp,
@@ -138,15 +140,15 @@ internal fun LyricsPageHeader(
                         com.example.ui.components.ExplicitBadge(
                             size = 13.dp,
                             fontSize = 8.sp,
-                            containerColor = Color.White.copy(alpha = 0.10f),
-                            contentColor = Color.White.copy(alpha = 0.80f)
+                            containerColor = playerInk.copy(alpha = 0.10f),
+                            contentColor = playerInk.copy(alpha = 0.80f)
                         )
                     }
                 }
                 Spacer(Modifier.height(2.dp))
                 com.example.ui.components.MarqueeText(
-                    text = track.artist,
-                    color = Color.White.copy(alpha = 0.72f),
+                    text = displayArtists(track.artist),
+                    color = playerInk.copy(alpha = 0.72f),
                     fontSize = 14.5.sp,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -155,14 +157,14 @@ internal fun LyricsPageHeader(
         LikeHeartButton(
             isLiked = isLiked,
             likedTint = accentColor,
-            unlikedTint = Color.White,
+            unlikedTint = playerInk,
             contentDescription = "Like",
             burstKey = track.videoId,
             onClick = onToggleLike,
             iconSize = 26.dp
         )
         IconButton(onClick = onMore) {
-            Icon(Icons.Filled.MoreVert, "More", tint = Color.White, modifier = Modifier.size(26.dp))
+            Icon(Icons.Filled.MoreHoriz, "More", tint = playerInk, modifier = Modifier.size(26.dp))
         }
     }
 }
@@ -444,7 +446,7 @@ internal fun TrackInfoDialog(track: TrackItem, formatLine: String, onDismiss: ()
         title = { Text(track.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(track.artist, color = Color.White.copy(alpha = 0.8f))
+                Text(displayArtists(track.artist), color = Color.White.copy(alpha = 0.8f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if (formatLine.isNotBlank()) Text(formatLine, color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
             }
         },

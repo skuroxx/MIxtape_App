@@ -33,6 +33,7 @@ data class BackupVisualAudioPrefs(
     val loudnessTargetLufs: Int = -14,
     val crossfadeSeconds: Int = 0,
     val crossfadeCurve: String = "Smooth S-Curve",
+    val prefetchOnMobileData: String = "Smaller lookahead",
     val djTransition: Boolean = true,
     val skipSilence: Boolean = false,
     val skipIntrosOutros: Boolean = false,
@@ -107,6 +108,7 @@ object MixtapeBackupManager {
             loudnessTargetLufs = settings.loudnessTargetLufs,
             crossfadeSeconds = settings.crossfadeSeconds,
             crossfadeCurve = settings.crossfadeCurve,
+            prefetchOnMobileData = settings.prefetchOnMobileData,
             djTransition = settings.djTransition,
             skipSilence = settings.skipSilence,
             skipIntrosOutros = settings.skipIntrosOutros,
@@ -150,17 +152,10 @@ object MixtapeBackupManager {
         }
 
         var playlistsRestored = 0
-        val existingIds = playlistStore.playlists.value.map { it.id }.toSet()
         for (pl in snapshot.playlists) {
             if (pl.title.isBlank() || pl.tracks.isEmpty()) continue
-            if (pl.id !in existingIds) {
-                playlistStore.create(
-                    title = pl.title,
-                    description = pl.description,
-                    tracks = pl.tracks.map { it.toTrackItem() }
-                )
-                playlistsRestored++
-            }
+            // keeps the playlist's own id, so restoring the same backup again does not add a second copy
+            if (playlistStore.restore(pl)) playlistsRestored++
         }
 
         preferences.updateSettings { cur ->
@@ -177,6 +172,7 @@ object MixtapeBackupManager {
                 loudnessTargetLufs = p.loudnessTargetLufs,
                 crossfadeSeconds = p.crossfadeSeconds,
                 crossfadeCurve = p.crossfadeCurve,
+                prefetchOnMobileData = p.prefetchOnMobileData,
                 djTransition = p.djTransition,
                 skipSilence = p.skipSilence,
                 skipIntrosOutros = p.skipIntrosOutros,

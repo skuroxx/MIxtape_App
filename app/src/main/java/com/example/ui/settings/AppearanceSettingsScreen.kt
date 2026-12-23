@@ -1,22 +1,20 @@
 package com.example.ui.settings
 
-import android.widget.Toast
 import androidx.compose.foundation.background
+import com.example.ui.screens.AlbumColorModes
+import com.example.ui.screens.AlbumTrackStyles
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Animation
+import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.DarkMode
@@ -28,33 +26,20 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Square
 import androidx.compose.material.icons.filled.Vibration
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.UserSettings
-import com.example.ui.components.WavyLoadingIndicator
 import com.example.ui.theme.ArtworkResolutionOptions
 import com.example.ui.theme.LyricsTextStyleOptions
 import com.example.ui.theme.PresetPalettes
 import com.example.ui.theme.UiThemeOptions
-import kotlinx.coroutines.launch
 
 @Composable
 fun AppearanceSettingsScreen(
@@ -64,17 +49,20 @@ fun AppearanceSettingsScreen(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    val settingsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    SettingsFocusEffect(settingsListState)
     SettingSubscreenScaffold(
         title = "Appearance & Visuals",
         onBack = onBack
     ) { paddingValues ->
         LazyColumn(
+            state = settingsListState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             item {
                 SettingCategoryHeader(title = "Theme & Typography")
@@ -170,6 +158,7 @@ fun AppearanceSettingsScreen(
                     leadingIcon = Icons.Default.BlurOn,
                     checked = settings.iosTranslucentMaterial,
                     enabled = !isMaterial3 && !settings.lightweightEffects,
+                    disabledReason = if (isMaterial3) "Not available with the Material 3 UI theme. Switch UI Theme to Glass UI first." else "Turn off Lightweight effects first.",
                     onCheckedChange = { onUpdateSettings(settings.copy(iosTranslucentMaterial = it)) }
                 )
             }
@@ -195,6 +184,13 @@ fun AppearanceSettingsScreen(
             }
 
             item {
+                AppLogoPickerRow(
+                    selectedName = settings.appLogo,
+                    onSelect = { onUpdateSettings(settings.copy(appLogo = it)) }
+                )
+            }
+
+            item {
                 SettingCategoryHeader(title = "Navigation & Dock")
             }
 
@@ -206,6 +202,7 @@ fun AppearanceSettingsScreen(
                     leadingIcon = Icons.Default.Dock,
                     checked = settings.floatingDockNavigation,
                     enabled = !isMaterial3,
+                    disabledReason = "Not available with the Material 3 UI theme. Switch UI Theme to Glass UI first.",
                     onCheckedChange = { onUpdateSettings(settings.copy(floatingDockNavigation = it)) }
                 )
             }
@@ -283,6 +280,16 @@ fun AppearanceSettingsScreen(
 
             item {
                 SettingSwitchRow(
+                    title = "AMOLED Black (Classic Artwork)",
+                    description = "Pure black Now Playing background when edge-to-edge artwork is off",
+                    leadingIcon = Icons.Default.Image,
+                    checked = settings.classicAmoledBackground,
+                    onCheckedChange = { onUpdateSettings(settings.copy(classicAmoledBackground = it)) }
+                )
+            }
+
+            item {
+                SettingSwitchRow(
                     title = "Gradient Blur on Canvas",
                     description = "Seamlessly blend video canvas bottom into ambient background gradients",
                     leadingIcon = Icons.Default.Gradient,
@@ -298,6 +305,48 @@ fun AppearanceSettingsScreen(
                     leadingIcon = Icons.Default.Vibration,
                     checked = settings.tactileHapticsEnabled,
                     onCheckedChange = { onUpdateSettings(settings.copy(tactileHapticsEnabled = it)) }
+                )
+            }
+
+            item {
+                SettingCategoryHeader(title = "Album Screen")
+            }
+
+            item {
+                SettingSwitchRow(
+                    title = "Album Layout",
+                    description = "Square edge-to-edge cover that melts into the cover colour, centred title, Shuffle / Play / Add buttons. Off = the classic album header",
+                    leadingIcon = Icons.Default.Album,
+                    checked = settings.albumAppleLayout,
+                    onCheckedChange = { onUpdateSettings(settings.copy(albumAppleLayout = it)) }
+                )
+            }
+
+            item {
+                SettingDropdownRow(
+                    title = "Album Colour",
+                    description = "Where the album page colour comes from: the cover as it is, a more vivid version, a dark tint of it, or plain black",
+                    leadingIcon = Icons.Default.ColorLens,
+                    options = AlbumColorModes,
+                    selected = settings.albumColorMode.takeIf { it in AlbumColorModes } ?: AlbumColorModes.first(),
+                    optionLabel = { it },
+                    enabled = settings.albumAppleLayout,
+                    disabledReason = "Turn on Album Layout first.",
+                    onSelect = { onUpdateSettings(settings.copy(albumColorMode = it)) }
+                )
+            }
+
+            item {
+                SettingDropdownRow(
+                    title = "Album Track Rows",
+                    description = "Show a track number or a small cover at the start of each song",
+                    leadingIcon = Icons.Default.FormatListNumbered,
+                    options = AlbumTrackStyles,
+                    selected = settings.albumTrackStyle.takeIf { it in AlbumTrackStyles } ?: AlbumTrackStyles.first(),
+                    optionLabel = { it },
+                    enabled = settings.albumAppleLayout,
+                    disabledReason = "Turn on Album Layout first.",
+                    onSelect = { onUpdateSettings(settings.copy(albumTrackStyle = it)) }
                 )
             }
         }

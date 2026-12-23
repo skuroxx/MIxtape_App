@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import com.example.ui.components.mxMarquee
+import androidx.compose.ui.graphics.luminance
+import com.example.ui.theme.albumInk
+import com.example.ui.components.swipeBack
+import androidx.compose.foundation.basicMarquee
+import com.example.data.model.displayArtists
 import com.example.ui.components.rememberRubberBand
 import com.example.ui.components.rubberBand
 import com.example.ui.components.rubberBandHeroStretch
@@ -9,12 +15,11 @@ import com.example.ui.components.MxPillButton
 import androidx.compose.foundation.border
 import com.example.ui.theme.MxShape
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -32,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -40,20 +46,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.IosShare
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -71,7 +75,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -120,7 +123,11 @@ fun DetailScreen(
     /** Set only for a playlist the user can edit; adds "Remove from this playlist" to the song menu. */
     onRemoveFromPlaylist: ((TrackItem) -> Unit)? = null,
     modifier: Modifier = Modifier,
-    motionArtwork: Boolean = false
+    motionArtwork: Boolean = false,
+    /** Settings > Appearance > Album Screen. */
+    albumStyle: AlbumScreenStyle = AlbumScreenStyle(),
+    /** "+" on an album: saves it as a playlist (title, songs). Null hides the saved state change. */
+    onSaveToLibrary: ((String, List<TrackItem>) -> Unit)? = null
 ) {
     val detail = (detailState as? UiState.Success)?.data
     val artUrl = detail?.thumbnailUrl.orEmpty()
@@ -128,9 +135,22 @@ fun DetailScreen(
     val accent by rememberSongAccentColor(artUrl, detail?.id)
 
     // Material 3 album-color-based deep background & elevated surface
-    // This page is always dark: the hero melts into the cover's colour, so text on it stays white.
-    val deepTintBg = lerp(Color(0xFF07080C), palette.c1, 0.18f)
-    val heroTintMid = lerp(Color(0xFF12141B), palette.c1, 0.32f)
+    // The hero melts into the cover's colour: a deep tint in dark themes, a pale one in light.
+    val lightPage = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    androidx.compose.runtime.SideEffect {
+        com.example.ui.theme.ArtworkPageInk.album =
+            if (lightPage) com.example.ui.theme.ArtworkPageInk.Dark else Color.White
+    }
+    val deepTintBg = if (lightPage) lerp(Color.White, palette.c1, 0.10f) else lerp(Color(0xFF07080C), palette.c1, 0.18f)
+    val heroTintMid = if (lightPage) lerp(Color.White, palette.c1, 0.20f) else lerp(Color(0xFF12141B), palette.c1, 0.32f)
+
+    // Apple Music style page: albums only (playlists, mixes and artists keep their own headers)
+    val appleAlbum = albumStyle.apple && detail?.type == BrowseItemType.ALBUM
+    val albumBackdrop = albumBackdropColor(palette.c1, albumStyle)
+        .let { if (lightPage) lerp(it, Color.White, 0.86f) else it }
+    var savedToLibrary by remember(detail?.id) { mutableStateOf(false) }
+    var moreMenuOpen by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     var searchOpen by remember { mutableStateOf(false) }
     var filterQuery by remember { mutableStateOf("") }
@@ -141,7 +161,8 @@ fun DetailScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(deepTintBg)
+            .swipeBack(onBack)
+            .background(if (appleAlbum) albumBackdrop else deepTintBg)
             .testTag("detail_screen")
     ) {
         when (detailState) {
@@ -196,6 +217,58 @@ fun DetailScreen(
                     modifier = Modifier.fillMaxSize().rubberBandNestedScroll(rubber).rubberBandOffset(rubber),
                     contentPadding = PaddingValues(bottom = bottomContentPadding + 20.dp)
                 ) {
+                    val searchBarItem: LazyListScope.() -> Unit = {
+                        // 2. Inline Search Bar (toggled from top glass pill)
+                        item(key = "detail_search_bar") {
+                            AnimatedVisibility(visible = searchOpen) {
+                                OutlinedTextField(
+                                    value = filterQuery,
+                                    onValueChange = { filterQuery = it },
+                                    placeholder = { Text("Filter tracks in ${detail.title}...", color = albumInk.copy(alpha = 0.5f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                                    leadingIcon = { Icon(Icons.Filled.Search, null, tint = albumInk.copy(alpha = 0.7f)) },
+                                    trailingIcon = {
+                                        IconButton(onClick = { filterQuery = ""; searchOpen = false }) {
+                                            Icon(Icons.Filled.Close, "Close search", tint = albumInk.copy(alpha = 0.7f))
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = MxShape.control,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = albumInk,
+                                        unfocusedTextColor = albumInk,
+                                        focusedBorderColor = accent,
+                                        unfocusedBorderColor = albumInk.copy(alpha = 0.16f),
+                                        focusedContainerColor = albumInk.copy(alpha = 0.06f),
+                                        unfocusedContainerColor = albumInk.copy(alpha = 0.04f)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (appleAlbum) {
+                        appleAlbumItems(
+                            detail = detail,
+                            displayedTracks = displayedTracks,
+                            allTracks = filteredTracks,
+                            style = albumStyle,
+                            backdrop = albumBackdrop,
+                            glassTint = palette.c1,
+                            motionArtwork = motionArtwork,
+                            rubber = rubber,
+                            playbackState = playbackState,
+                            savedToLibrary = savedToLibrary,
+                            onPlayQueue = onPlayQueue,
+                            onSaveToLibrary = {
+                                onSaveToLibrary?.invoke(detail.title, detail.tracks)
+                                savedToLibrary = true
+                            },
+                            onOpenTrackSheet = { sheetTrack = it },
+                            betweenActionsAndTracks = searchBarItem
+                        )
+                    } else {
                     // 1. Full-bleed Hero Header with Album-Color Gradient Melt
                     item(key = "detail_hero") {
                         Box(
@@ -241,18 +314,18 @@ fun DetailScreen(
                                         fontSize = if (isArtist) 36.sp else 30.sp,
                                         lineHeight = if (isArtist) 40.sp else 34.sp
                                     ),
-                                    color = Color.White,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = albumInk,
+                                    maxLines = 1,
+                                    modifier = Modifier.mxMarquee()
                                 )
                                 if (detail.subtitle.isNotBlank()) {
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         text = detail.subtitle,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White.copy(alpha = 0.78f),
+                                        color = albumInk.copy(alpha = 0.78f),
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                                     )
                                 }
 
@@ -279,7 +352,7 @@ fun DetailScreen(
                                                 .testTag("detail_shuffle_btn"),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(Icons.Filled.Shuffle, stringResource(R.string.action_shuffle), tint = Color.White, modifier = Modifier.size(22.dp))
+                                            Icon(Icons.Filled.Shuffle, stringResource(R.string.action_shuffle), tint = albumInk, modifier = Modifier.size(22.dp))
                                         }
                                         Box(
                                             modifier = Modifier
@@ -291,7 +364,7 @@ fun DetailScreen(
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(Icons.Filled.Radio, if (isArtist) "Artist Radio" else "Start Radio", tint = Color.White, modifier = Modifier.size(22.dp))
+                                            Icon(Icons.Filled.Radio, if (isArtist) "Artist Radio" else "Start Radio", tint = albumInk, modifier = Modifier.size(22.dp))
                                         }
                                     }
                                 }
@@ -299,35 +372,7 @@ fun DetailScreen(
                         }
                     }
 
-                    // 2. Inline Search Bar (toggled from top glass pill)
-                    item(key = "detail_search_bar") {
-                        AnimatedVisibility(visible = searchOpen) {
-                            OutlinedTextField(
-                                value = filterQuery,
-                                onValueChange = { filterQuery = it },
-                                placeholder = { Text("Filter tracks in ${detail.title}...", color = Color.White.copy(alpha = 0.5f)) },
-                                leadingIcon = { Icon(Icons.Filled.Search, null, tint = Color.White.copy(alpha = 0.7f)) },
-                                trailingIcon = {
-                                    IconButton(onClick = { filterQuery = ""; searchOpen = false }) {
-                                        Icon(Icons.Filled.Close, "Close search", tint = Color.White.copy(alpha = 0.7f))
-                                    }
-                                },
-                                singleLine = true,
-                                shape = MxShape.control,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
-                                    focusedBorderColor = accent,
-                                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-                                    focusedContainerColor = Color.White.copy(alpha = 0.06f),
-                                    unfocusedContainerColor = Color.White.copy(alpha = 0.04f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
+                    searchBarItem()
 
                     // 3. Description + Track count / Popular header
                     item(key = "detail_meta") {
@@ -340,7 +385,7 @@ fun DetailScreen(
                                 Text(
                                     text = detail.description,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.72f),
+                                    color = albumInk.copy(alpha = 0.72f),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -358,13 +403,13 @@ fun DetailScreen(
                                     } else {
                                         MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                                     },
-                                    color = if (isArtist) Color.White else Color.White.copy(alpha = 0.70f)
+                                    color = if (isArtist) albumInk else albumInk.copy(alpha = 0.70f)
                                 )
                                 if (isArtist && filteredTracks.size > 5) {
                                     TextButton(onClick = { showAllPopular = !showAllPopular }) {
                                         Text(
                                             text = if (showAllPopular) "Show less" else "More",
-                                            color = lerp(accent, Color.White, 0.4f),
+                                            color = lerp(accent, albumInk, 0.4f),
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
@@ -385,35 +430,34 @@ fun DetailScreen(
                                 Text(
                                     text = "No playable tracks found.",
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = Color.White.copy(alpha = 0.65f)
+                                    color = albumInk.copy(alpha = 0.65f)
                                 )
                             }
                         }
                     } else {
                         itemsIndexed(displayedTracks, key = { idx, t -> "${t.videoId}_$idx" }, contentType = { _, _ -> "DetailScreen_392" }) { index, track ->
                             val isCurrent = playbackState.currentTrack?.videoId == track.videoId
+                            // flat rows like the queue: no card, no border. Soft highlight while pressed; the playing row is tinted.
+                            val rowInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                            val rowPressed by rowInteraction.collectIsPressedAsState()
+                            val rowColor by androidx.compose.animation.animateColorAsState(
+                                targetValue = when {
+                                    rowPressed -> albumInk.copy(alpha = 0.08f)
+                                    isCurrent -> accent.copy(alpha = 0.16f)
+                                    else -> Color.Transparent
+                                },
+                                animationSpec = androidx.compose.animation.core.tween(140),
+                                label = "detail_row_bg"
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 3.dp)
-                                    .clip(MxShape.slab)
-                                    // liquid glass: top-lit white veil + hairline (accent-tinted for the playing row)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                (if (isCurrent) accent else Color.White).copy(alpha = if (isCurrent) 0.26f else 0.10f),
-                                                (if (isCurrent) accent else Color.White).copy(alpha = if (isCurrent) 0.14f else 0.045f)
-                                            )
-                                        )
-                                    )
-                                    .border(
-                                        1.dp,
-                                        Brush.verticalGradient(
-                                            listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f))
-                                        ),
-                                        MxShape.slab
-                                    )
+                                    .padding(horizontal = 12.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(rowColor)
                                     .combinedClickable(
+                                        interactionSource = rowInteraction,
+                                        indication = null,
                                         onClick = { onPlayQueue(filteredTracks, index, false) },
                                         onLongClick = { sheetTrack = track }
                                     )
@@ -445,17 +489,17 @@ fun DetailScreen(
                                         title = track.title,
                                         isExplicit = track.isExplicit,
                                         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (isCurrent) lerp(accent, Color.White, 0.4f) else Color.White,
-                                        badgeContainerColor = Color.White.copy(alpha = 0.22f),
-                                        badgeContentColor = Color.White
+                                        color = if (isCurrent) lerp(accent, albumInk, 0.4f) else albumInk,
+                                        badgeContainerColor = albumInk.copy(alpha = 0.22f),
+                                        badgeContentColor = albumInk
                                     )
                                     Spacer(Modifier.height(2.dp))
                                     Text(
-                                        text = track.artist,
+                                        text = displayArtists(track.artist),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White.copy(alpha = 0.68f),
+                                        color = albumInk.copy(alpha = 0.68f),
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                                     )
                                 }
                                 IconButton(
@@ -465,12 +509,13 @@ fun DetailScreen(
                                     Icon(
                                         imageVector = Icons.Filled.MoreVert,
                                         contentDescription = "Track options",
-                                        tint = Color.White.copy(alpha = 0.88f),
+                                        tint = albumInk.copy(alpha = 0.88f),
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
                             }
                         }
+                    }
                     }
 
                     // 5. Artist Albums, Singles, Featured On & Related Shelves
@@ -485,8 +530,8 @@ fun DetailScreen(
                                     Text(
                                         text = shelf.title,
                                         style = MaterialTheme.typography.headlineSmall,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                                        color = albumInk,
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                     )
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -521,6 +566,17 @@ fun DetailScreen(
             }
         }
 
+        if (appleAlbum) {
+            // deeper colour toward the bottom like Apple Music; above the list so the cover melt stays seamless
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = if (lightPage) 0f else 0.34f))
+                )
+            )
+        }
+
+        com.example.ui.components.SwipeBackPill(Modifier.align(Alignment.CenterStart).padding(start = 4.dp))
+
         // Floating Liquid Glass Top Bar (Back Circle + Right Action Pill)
         Row(
             modifier = Modifier
@@ -534,7 +590,7 @@ fun DetailScreen(
             Box(
                 modifier = Modifier
                     .size(42.dp)
-                    .glassSurface(CircleShape, tint = palette.c1, tintAlpha = 0.28f)
+                    .glassSurface(CircleShape, tint = if (lightPage) Color.Black else palette.c1, tintAlpha = if (lightPage) 0.45f else 0.28f)
                     .clickable(onClick = onBack)
                     .testTag("detail_back_button"),
                 contentAlignment = Alignment.Center
@@ -547,10 +603,44 @@ fun DetailScreen(
                 )
             }
 
-            if (detail != null && detail.tracks.isNotEmpty()) {
+            if (appleAlbum && detail != null && detail.tracks.isNotEmpty()) {
+                // Apple Music: Share and More (...) in one glass pill
                 Row(
                     modifier = Modifier
-                        .glassSurface(CircleShape, tint = palette.c1, tintAlpha = 0.28f)
+                        .glassSurface(CircleShape, tint = if (lightPage) Color.Black else palette.c1, tintAlpha = if (lightPage) 0.45f else 0.28f)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { shareAlbumLink(context, detail) },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(Icons.Filled.IosShare, "Share album", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Box {
+                        IconButton(onClick = { moreMenuOpen = true }, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Filled.MoreHoriz, "More options", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+                        androidx.compose.material3.DropdownMenu(expanded = moreMenuOpen, onDismissRequest = { moreMenuOpen = false }) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Search in album") },
+                                onClick = { moreMenuOpen = false; searchOpen = true }
+                            )
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Start radio") },
+                                onClick = { moreMenuOpen = false; onStartRadio(detail.tracks.first()) }
+                            )
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Add all to queue") },
+                                onClick = { moreMenuOpen = false; detail.tracks.forEach(onAddToQueue) }
+                            )
+                        }
+                    }
+                }
+            } else if (detail != null && detail.tracks.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .glassSurface(CircleShape, tint = if (lightPage) Color.Black else palette.c1, tintAlpha = if (lightPage) 0.45f else 0.28f)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -670,8 +760,8 @@ private fun ArtistDetailSheetLayout(
                         lineHeight = 42.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.8).sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 1,
+                        modifier = Modifier.mxMarquee()
                     )
                     if (detail.subtitle.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
@@ -681,7 +771,7 @@ private fun ArtistDetailSheetLayout(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                         )
                     }
                 }
@@ -701,22 +791,22 @@ private fun ArtistDetailSheetLayout(
                 OutlinedTextField(
                     value = filterQuery,
                     onValueChange = onFilterQueryChange,
-                    placeholder = { Text("Filter songs by ${detail.title}...", color = Color.White.copy(alpha = 0.5f)) },
-                    leadingIcon = { Icon(Icons.Filled.Search, null, tint = Color.White.copy(alpha = 0.7f)) },
+                    placeholder = { Text("Filter songs by ${detail.title}...", color = albumInk.copy(alpha = 0.5f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(Icons.Filled.Search, null, tint = albumInk.copy(alpha = 0.7f)) },
                     trailingIcon = {
                         IconButton(onClick = onCloseSearch) {
-                            Icon(Icons.Filled.Close, "Close search", tint = Color.White.copy(alpha = 0.7f))
+                            Icon(Icons.Filled.Close, "Close search", tint = albumInk.copy(alpha = 0.7f))
                         }
                     },
                     singleLine = true,
                     shape = MxShape.control,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
+                        focusedTextColor = albumInk,
+                        unfocusedTextColor = albumInk,
                         focusedBorderColor = accent,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-                        focusedContainerColor = Color.White.copy(alpha = 0.06f),
-                        unfocusedContainerColor = Color.White.copy(alpha = 0.04f)
+                        unfocusedBorderColor = albumInk.copy(alpha = 0.16f),
+                        focusedContainerColor = albumInk.copy(alpha = 0.06f),
+                        unfocusedContainerColor = albumInk.copy(alpha = 0.04f)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -736,7 +826,7 @@ private fun ArtistDetailSheetLayout(
             ) {
                 Text(
                     text = "Popular songs",
-                    color = Color.White,
+                    color = albumInk,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -751,7 +841,7 @@ private fun ArtistDetailSheetLayout(
                     ) {
                         Text(
                             text = if (showAllPopular) "Show less" else "All songs",
-                            color = Color.White.copy(alpha = 0.9f),
+                            color = albumInk.copy(alpha = 0.9f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -759,7 +849,7 @@ private fun ArtistDetailSheetLayout(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.85f),
+                            tint = albumInk.copy(alpha = 0.85f),
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -808,17 +898,17 @@ private fun ArtistDetailSheetLayout(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = if (isCurrent) lerp(accent, Color.White, 0.4f) else Color.White,
-                        badgeContainerColor = Color.White.copy(alpha = 0.22f),
-                        badgeContentColor = Color.White
+                        color = if (isCurrent) lerp(accent, albumInk, 0.4f) else albumInk,
+                        badgeContainerColor = albumInk.copy(alpha = 0.22f),
+                        badgeContentColor = albumInk
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = track.artist,
-                        color = Color.White.copy(alpha = 0.55f),
+                        text = displayArtists(track.artist),
+                        color = albumInk.copy(alpha = 0.55f),
                         fontSize = 13.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                     )
                 }
                 IconButton(
@@ -828,7 +918,7 @@ private fun ArtistDetailSheetLayout(
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
                         contentDescription = "Track options",
-                        tint = Color.White.copy(alpha = 0.88f),
+                        tint = albumInk.copy(alpha = 0.88f),
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -853,7 +943,7 @@ private fun ArtistDetailSheetLayout(
                 ) {
                     Text(
                         text = "In playlists",
-                        color = Color.White,
+                        color = albumInk,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 20.dp)
@@ -912,10 +1002,10 @@ private fun ArtistDetailSheetLayout(
                 ) {
                     Text(
                         text = shelf.title,
-                        color = Color.White,
+                        color = albumInk,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 20.dp),
@@ -944,5 +1034,25 @@ private fun ArtistDetailSheetLayout(
                 }
             }
         }
+    }
+}
+
+/** Opens the system share sheet with the album's YouTube Music link. */
+private fun shareAlbumLink(context: android.content.Context, detail: BrowseCollectionDetail) {
+    val artist = albumArtistLine(detail)
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(android.content.Intent.EXTRA_SUBJECT, detail.title)
+        putExtra(
+            android.content.Intent.EXTRA_TEXT,
+            (if (artist.isBlank()) detail.title else "${detail.title} \u2022 $artist") +
+                "\nhttps://music.youtube.com/browse/${detail.id}"
+        )
+    }
+    runCatching {
+        context.startActivity(
+            android.content.Intent.createChooser(send, "Share album")
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 }

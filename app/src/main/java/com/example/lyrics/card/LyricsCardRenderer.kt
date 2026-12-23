@@ -10,15 +10,18 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Share card content mode: full lyric quote or song-only showcase (no video card). */
 enum class CardMode(val label: String) {
@@ -71,7 +74,15 @@ enum class CardStyle(val label: String) {
     /** Deep dark colour wash from the cover, no blurred artwork. */
     MIDNIGHT("Midnight"),
     /** Light paper-like card with dark lyrics. */
-    PAPER("Paper")
+    PAPER("Paper"),
+    /** Full-bleed artwork, song line and progress, big glowing lyrics in a glass box. */
+    GLASS("Glass"),
+    /** A centred card: the lyric quote above the cover, title and artist. */
+    QUOTE("Quote"),
+    /** Soft flowing colours from the cover, song on top, big lyrics, Mixtape mark below. */
+    FLUID("Fluid"),
+    /** A small card on a colour wash, like a lyric shared to a story from a music app. */
+    STORY_CARD("Sticker")
 }
 
 /** Output size of the lyrics card. [STORY] is 9:16 with extra safe space for Instagram's top and bottom UI. */
@@ -111,17 +122,59 @@ object LyricsCardRenderer {
         bgStyle: CardBgStyle = if (bgColor != null) CardBgStyle.SOLID else CardBgStyle.COVER_BLUR,
         customBgBitmap: Bitmap? = null,
         uppercase: Boolean = false,
-        sticker: CardSticker = CardSticker.NONE
+        sticker: CardSticker = CardSticker.NONE,
+        positionMs: Long = 0L,
+        durationMs: Long = 0L,
+        /** When set, the lyric rows are drawn as a karaoke fill at this moment (video frames and the animated preview). */
+        karaoke: KaraokeFrame? = null,
+        /** Output scale: all drawing stays in the 1080 wide design space, only the bitmap is smaller (previews). */
+        outScale: Float = 1f,
+        /** A bitmap of the right size to draw into instead of allocating one per frame (video export). */
+        reuse: Bitmap? = null,
+        /** Optional user-selected lyrics text colour (ARGB). Null = template default (white on dark, dark on paper). */
+        textColor: Int? = null,
+        /** Whether the song is in Liked: the quote card shows a filled heart, otherwise an outline. */
+        liked: Boolean = false,
+        explicit: Boolean = false
     ): Bitmap {
         val w = format.width.toFloat()
         val h = format.height.toFloat()
         val story = format == CardFormat.STORY
-        val bitmap = Bitmap.createBitmap(format.width, format.height, Bitmap.Config.ARGB_8888)
+        val bw = (format.width * outScale).roundToInt().coerceAtLeast(1)
+        val bh = (format.height * outScale).roundToInt().coerceAtLeast(1)
+        val bitmap = reuse?.takeIf { it.isMutable && !it.isRecycled && it.width == bw && it.height == bh }
+            ?.also { it.eraseColor(Color.TRANSPARENT) }
+            ?: Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+        if (outScale != 1f) canvas.scale(outScale, outScale)
 
         val boldFace = typefaceForCard(context, font, bold = true)
         val semiFace = typefaceForCard(context, font, bold = false)
         val mediumFace = typeface(context, 500)
+
+        if (mode == CardMode.LYRICS && (style == CardStyle.FLUID || style == CardStyle.STORY_CARD)) {
+            val text = lyricLines.map { it.trim() }.filter { it.isNotEmpty() }
+            val song = title.ifBlank { "Unknown Title" }
+            val singer = artist.ifBlank { "Unknown Artist" }
+            if (style == CardStyle.FLUID) {
+                drawFluid(context, canvas, w, h, art, accentColor, text, song, singer, boldFace, mediumFace, textScale, karaoke, textColor)
+            } else {
+                drawSticker(context, canvas, w, h, art, accentColor, text, song, singer, boldFace, mediumFace, textScale, karaoke, textColor)
+            }
+            return bitmap
+        }
+
+        if (mode == CardMode.LYRICS && (style == CardStyle.GLASS || style == CardStyle.QUOTE)) {
+            val text = lyricLines.map { it.trim() }.filter { it.isNotEmpty() }
+            val song = title.ifBlank { "Unknown Title" }
+            val singer = artist.ifBlank { "Unknown Artist" }
+            if (style == CardStyle.GLASS) {
+                drawGlass(context, canvas, w, h, format, art, accentColor, text, song, singer, boldFace, mediumFace, textScale, positionMs, durationMs, karaoke, textColor)
+            } else {
+                drawQuote(context, canvas, w, h, art, accentColor, text, song, singer, boldFace, mediumFace, textScale, karaoke, textColor, liked, explicit)
+            }
+            return bitmap
+        }
 
         // 1. Backdrop -------------------------------------------------------------------------------------
         val flat = bgStyle == CardBgStyle.SOLID && bgColor != null
@@ -129,13 +182,14 @@ object LyricsCardRenderer {
         val (c1, c2, c3) = when {
             flat -> Triple(bgColor!!, darken(bgColor, 0.88f), darken(bgColor, 0.72f))
             bgStyle == CardBgStyle.WARM -> Triple(Color.rgb(66, 44, 30), Color.rgb(38, 25, 18), Color.rgb(16, 11, 8))
-            style == CardStyle.CLASSIC -> Triple(p1, p2, p3)
+            style != CardStyle.MIDNIGHT && style != CardStyle.PAPER -> Triple(p1, p2, p3)
             style == CardStyle.MIDNIGHT -> Triple(darken(p2, 0.55f), darken(p2, 0.3f), Color.rgb(6, 7, 10))
             else -> Triple(blend(p1, Color.WHITE, 0.9f), blend(p2, Color.WHITE, 0.82f), blend(p3.takeIf { it != Color.BLACK } ?: p2, Color.WHITE, 0.74f))
         }
         val paper = if (flat) isLight(bgColor!!) else style == CardStyle.PAPER
-        val lyricColor = if (paper) Color.rgb(20, 20, 24) else Color.WHITE
-        val metaColor = lyricColor
+        val defaultLyricColor = if (paper) Color.rgb(20, 20, 24) else Color.WHITE
+        val lyricColor = textColor ?: defaultLyricColor
+        val metaColor = defaultLyricColor
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, 0f, h,
@@ -215,11 +269,6 @@ object LyricsCardRenderer {
         }
         val artistName = firstArtist(artist).ifBlank { "Unknown Artist" }
 
-        val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.typeface = mediumFace
-            textSize = if (headerOnTop) 40f else 38f
-            color = if (paper) Color.argb(200, 20, 20, 24) else Color.argb(235, 255, 255, 255)
-        }
 
         if (mode == CardMode.SONG) {
             // Song-only card showcase: big square album artwork, title + artist below, Mixtape footer.
@@ -249,17 +298,8 @@ object LyricsCardRenderer {
             val subText = if (sticker != CardSticker.NONE) "${sticker.badgeText}  $artistName" else artistName
             canvas.drawText(fit(subText, artistPaint, songCoverSize), metaAnchorX, titleBaseline + 56f, artistPaint)
 
-            val logo = runCatching {
-                android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.ic_app_logo)
-            }.getOrNull()
-            val logoSize = 62f
             val footY = h - (if (story) 300f else 110f)
-            if (logo != null) {
-                val r = RectF(coverLeft, footY - logoSize / 2f, coverLeft + logoSize, footY + logoSize / 2f)
-                canvas.drawBitmap(logo, null, r, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-                logo.recycle()
-            }
-            canvas.drawText(TAG, coverLeft + logoSize + 20f, footY + 14f, tagPaint)
+            drawBrand(context, canvas, coverLeft, footY, 56f, color = metaColor, alpha = 235)
             return bitmap
         }
 
@@ -314,8 +354,10 @@ object LyricsCardRenderer {
         }
         groups.forEachIndexed { index, lines ->
             if (index > 0) y += gap
+            var rowStart = 0
             lines.forEach { line ->
-                canvas.drawText(line, textX, y + leading + ascent, lyricPaint)
+                drawLyricRow(canvas, line, rowStart, textX, y + leading + ascent, lyricPaint, index, karaoke)
+                rowStart += line.length + 1
                 y += lineH
             }
         }
@@ -332,17 +374,8 @@ object LyricsCardRenderer {
             canvas.drawText(fit(metaSub, artistPaint, maxMetaW), metaX, midY + 48f, artistPaint)
 
             // 4b. Footer: app logo + name
-            val logo = runCatching {
-                android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.ic_app_logo)
-            }.getOrNull()
-            val logoSize = 64f
             val footY = h - (if (story) 300f else 110f)
-            if (logo != null) {
-                val r = RectF(padX, footY - logoSize / 2f, padX + logoSize, footY + logoSize / 2f)
-                canvas.drawBitmap(logo, null, r, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-                logo.recycle()
-            }
-            canvas.drawText(TAG, padX + logoSize + 22f, footY + 14f, tagPaint)
+            drawBrand(context, canvas, padX, footY, 58f, color = metaColor, alpha = 235)
         } else {
             // 4. Frosted bar at the bottom
             val barX = padX - 16f
@@ -361,8 +394,8 @@ object LyricsCardRenderer {
             val artY = barY + (barH - artSize) / 2f
             drawCover(canvas, art, RectF(artX, artY, artX + artSize, artY + artSize), 24f)
 
-            tagPaint.textAlign = Paint.Align.RIGHT
-            val tagW = tagPaint.measureText(TAG)
+            val brandH = 44f
+            val tagW = brandH * BRAND_ASPECT
             val metaX = artX + artSize + 34f
             val maxMetaW = barX + barW - 40f - tagW - 30f - metaX
             val midY = barY + barH / 2f
@@ -373,7 +406,7 @@ object LyricsCardRenderer {
             }
             canvas.drawText(fit(title.ifBlank { "Unknown Title" }, titlePaint, maxMetaW), metaX, midY - 8f, titlePaint)
             canvas.drawText(fit(metaSub, artistPaint, maxMetaW), metaX, midY + 46f, artistPaint)
-            canvas.drawText(TAG, barX + barW - 40f, midY + 12f, tagPaint)
+            drawBrand(context, canvas, barX + barW - 40f, midY, brandH, color = metaColor, alpha = 235, anchorRight = true)
         }
 
         return bitmap
@@ -455,6 +488,356 @@ object LyricsCardRenderer {
         }
     }
 
+    private fun textPaint(face: Typeface, size: Float, argb: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = face
+        textSize = size
+        color = argb
+    }
+
+    /** Largest size that lets every lyric line fit in the given box. */
+    private fun fitLyrics(lines: List<String>, paint: Paint, start: Float, width: Float, height: Float): List<List<String>> {
+        var size = start
+        while (true) {
+            paint.textSize = size
+            val groups = lines.map { wrap(it, paint, width) }
+            if (blockHeight(groups, size) <= height || size <= 30f) return groups
+            size -= 2f
+        }
+    }
+
+    private fun drawLyrics(
+        canvas: Canvas, groups: List<List<String>>, paint: Paint, x: Float, top: Float, karaoke: KaraokeFrame? = null
+    ) {
+        val size = paint.textSize
+        var y = top
+        groups.forEachIndexed { index, lines ->
+            var rowStart = 0
+            lines.forEach { line ->
+                drawLyricRow(canvas, line, rowStart, x, y + size, paint, index, karaoke)
+                rowStart += line.length + 1
+                y += size * LINE_HEIGHT
+            }
+            y += size * LINE_GAP
+        }
+    }
+
+    private fun clock(ms: Long): String = String.format(Locale.US, "%d:%02d", ms / 60000, ms / 1000 % 60)
+
+    private fun drawGlass(
+        context: Context, canvas: Canvas, w: Float, h: Float, format: CardFormat, art: Bitmap?, accent: Int,
+        lines: List<String>, title: String, artist: String, bold: Typeface, medium: Typeface,
+        textScale: Float, positionMs: Long, durationMs: Long, karaoke: KaraokeFrame?,
+        textColor: Int? = null
+    ) {
+        val story = format == CardFormat.STORY
+        val base = darken(palette(art, accent).second, 0.22f)
+        canvas.drawColor(base)
+        val artH = h * 0.62f
+        if (art != null) {
+            // centre crop into the top of the card, then melt it into the dark base
+            val scale = max(w / art.width, artH / art.height)
+            val dw = art.width * scale
+            val dh = art.height * scale
+            canvas.save()
+            canvas.clipRect(0f, 0f, w, artH)
+            canvas.drawBitmap(art, null, RectF((w - dw) / 2f, (artH - dh) / 2f, (w + dw) / 2f, (artH + dh) / 2f), Paint(Paint.FILTER_BITMAP_FLAG))
+            canvas.restore()
+            val clear = base and 0x00FFFFFF
+            canvas.drawRect(0f, artH * 0.55f, w, artH + 1f, Paint().apply {
+                shader = LinearGradient(0f, artH * 0.55f, 0f, artH, clear, base, Shader.TileMode.CLAMP)
+            })
+        }
+        val pad = 112f
+        val titleY = if (story) h * 0.515f else h * 0.47f
+        val pill = RectF(w - pad - 290f, titleY - 44f, w - pad, titleY + 44f)
+        val titlePaint = textPaint(bold, 46f, Color.WHITE)
+        val artistPaint = textPaint(medium, 40f, Color.argb(165, 255, 255, 255))
+        val metaW = pill.left - pad - 30f
+        canvas.drawText(fit(title.uppercase(Locale.getDefault()), titlePaint, metaW), pad, titleY, titlePaint)
+        canvas.drawText(fit(artist, artistPaint, metaW), pad, titleY + 54f, artistPaint)
+        canvas.drawRoundRect(pill, pill.height() / 2f, pill.height() / 2f, textPaint(medium, 1f, Color.argb(36, 255, 255, 255)))
+        // the Mixtape mark and name, centred in the pill
+        val nameP = textPaint(medium, 36f, Color.WHITE)
+        val markW = 48f
+        val bx = pill.centerX() - (markW + 14f + nameP.measureText("Mixtape")) / 2f
+        drawMark(context, canvas, bx, pill.centerY(), markW)
+        canvas.drawText("Mixtape", bx + markW + 14f, pill.centerY() + 13f, nameP)
+
+        var boxTop = titleY + 110f
+        if (durationMs > 0) {
+            val barY = titleY + 92f
+            val played = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+            val track = textPaint(medium, 26f, Color.argb(45, 255, 255, 255))
+            canvas.drawRoundRect(RectF(pad, barY, w - pad, barY + 16f), 8f, 8f, track)
+            track.color = Color.argb(150, 255, 255, 255)
+            canvas.drawRoundRect(RectF(pad, barY, pad + (w - pad * 2f) * played, barY + 16f), 8f, 8f, track)
+            canvas.drawText(clock(positionMs), pad, barY + 54f, track)
+            track.textAlign = Paint.Align.RIGHT
+            canvas.drawText("-" + clock((durationMs - positionMs).coerceAtLeast(0L)), w - pad, barY + 54f, track)
+            boxTop = barY + 82f
+        }
+
+        val inner = 40f
+        val boxLeft = pad - 24f
+        val maxBottom = h - (if (story) 270f else 60f)
+        val resolvedLyricColor = textColor ?: Color.WHITE
+        val glowColor = Color.argb(130, Color.red(resolvedLyricColor), Color.green(resolvedLyricColor), Color.blue(resolvedLyricColor))
+        val lyric = textPaint(bold, 64f, resolvedLyricColor).apply { setShadowLayer(26f, 0f, 0f, glowColor) }
+        val groups = fitLyrics(
+            lines.map { it.uppercase(Locale.getDefault()) }, lyric, 68f * textScale,
+            w - (boxLeft + inner) * 2f, maxBottom - boxTop - inner * 2f
+        )
+        val boxH = blockHeight(groups, lyric.textSize) + inner * 2f
+        val box = RectF(boxLeft, boxTop, w - boxLeft, boxTop + boxH)
+        canvas.drawRoundRect(box, 54f, 54f, textPaint(medium, 1f, Color.argb(70, 0, 0, 0)))
+        canvas.drawRoundRect(box, 54f, 54f, textPaint(medium, 1f, Color.argb(38, 255, 255, 255)).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        })
+        drawLyrics(canvas, groups, lyric, boxLeft + inner, boxTop + inner, karaoke)
+    }
+
+    /** The Mixtape note mark (vector), left edge at [x], centred on [cy]. */
+    private fun drawMark(context: Context, canvas: Canvas, x: Float, cy: Float, size: Float) {
+        val d = ContextCompat.getDrawable(context, R.drawable.ic_mixtape_mark_white)?.mutate() ?: return
+        val height = if (d.intrinsicWidth > 0) size * d.intrinsicHeight / d.intrinsicWidth else size
+        d.setBounds(x.roundToInt(), (cy - height / 2f).roundToInt(), (x + size).roundToInt(), (cy + height / 2f).roundToInt())
+        d.draw(canvas)
+    }
+
+    private fun drawFluid(
+        context: Context, canvas: Canvas, w: Float, h: Float, art: Bitmap?, accent: Int,
+        lines: List<String>, title: String, artist: String, bold: Typeface, medium: Typeface,
+        textScale: Float, karaoke: KaraokeFrame?, textColor: Int? = null
+    ) {
+        val (c1, c2, c3) = palette(art, accent)
+        canvas.drawColor(darken(c2, 0.35f))
+        // soft colour pools, fixed in place so the video backdrop never moves
+        fun pool(x: Float, y: Float, r: Float, color: Int) {
+            canvas.drawCircle(x, y, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(x, y, r, color, color and 0x00FFFFFF, Shader.TileMode.CLAMP)
+            })
+        }
+        pool(w * 0.15f, h * 0.02f, w * 0.85f, c1)
+        pool(w * 0.95f, h * 0.18f, w * 0.75f, c2)
+        pool(0f, h * 0.42f, w * 0.65f, c3)
+        canvas.drawRect(0f, 0f, w, h, Paint().apply {
+            shader = LinearGradient(0f, h * 0.2f, 0f, h, Color.TRANSPARENT, Color.argb(235, 0, 0, 0), Shader.TileMode.CLAMP)
+        })
+        val pad = 80f
+        val top = if (h > 1500f) 260f else 150f
+        drawCover(canvas, art, RectF(pad, top, pad + 132f, top + 132f), 26f)
+        val titlePaint = textPaint(bold, 44f, Color.WHITE)
+        val artistPaint = textPaint(medium, 36f, Color.argb(175, 255, 255, 255))
+        val metaX = pad + 162f
+        canvas.drawText(fit(title, titlePaint, w - pad - metaX), metaX, top + 60f, titlePaint)
+        canvas.drawText(fit(artist, artistPaint, w - pad - metaX), metaX, top + 114f, artistPaint)
+        val footY = h - (if (h > 1500f) 300f else 110f)
+        val lyric = textPaint(bold, 88f, textColor ?: Color.WHITE)
+        val areaTop = top + 200f
+        val areaH = footY - 90f - areaTop
+        val groups = fitLyrics(lines, lyric, 88f * textScale, w - pad * 2f, areaH)
+        val y = areaTop + ((areaH - blockHeight(groups, lyric.textSize)) / 2f).coerceAtLeast(0f)
+        drawLyrics(canvas, groups, lyric, pad, y, karaoke)
+        drawMark(context, canvas, pad, footY, 64f)
+        canvas.drawText("Mixtape", pad + 86f, footY + 14f, textPaint(medium, 40f, Color.WHITE))
+    }
+
+    private fun drawSticker(
+        context: Context, canvas: Canvas, w: Float, h: Float, art: Bitmap?, accent: Int,
+        lines: List<String>, title: String, artist: String, bold: Typeface, medium: Typeface,
+        textScale: Float, karaoke: KaraokeFrame?, textColor: Int? = null
+    ) {
+        val (c1, c2, c3) = palette(art, accent)
+        canvas.drawRect(0f, 0f, w, h, Paint().apply {
+            shader = LinearGradient(0f, 0f, w, h, intArrayOf(darken(c1, 0.75f), c2, darken(c3, 0.4f)), null, Shader.TileMode.CLAMP)
+        })
+        val left = w * 0.14f
+        val inner = 44f
+        val textW = w - (left + inner) * 2f
+        val cover = 164f
+        val lyric = textPaint(bold, 60f, textColor ?: Color.WHITE)
+        val groups = fitLyrics(lines, lyric, 60f * textScale, textW, h * 0.42f)
+        val lyricH = blockHeight(groups, lyric.textSize)
+        val cardH = inner + lyricH + 36f + cover + inner
+        val top = (h - cardH) / 2f
+        canvas.drawRoundRect(RectF(left, top, w - left, top + cardH), 44f, 44f, textPaint(medium, 1f, Color.argb(105, 0, 0, 0)))
+        drawLyrics(canvas, groups, lyric, left + inner, top + inner, karaoke)
+        val coverTop = top + inner + lyricH + 36f
+        drawCover(canvas, art, RectF(left + inner, coverTop, left + inner + cover, coverTop + cover), 16f)
+        val x = left + inner + cover + 28f
+        val metaW = w - left - inner - x
+        val titlePaint = textPaint(bold, 36f, Color.WHITE)
+        val artistPaint = textPaint(medium, 32f, Color.argb(200, 255, 255, 255))
+        canvas.drawText(fit(title, titlePaint, metaW), x, coverTop + 46f, titlePaint)
+        canvas.drawText(fit(artist, artistPaint, metaW), x, coverTop + 94f, artistPaint)
+        drawMark(context, canvas, x, coverTop + 139f, 34f)
+        canvas.drawText("Mixtape", x + 46f, coverTop + 150f, textPaint(medium, 30f, Color.WHITE))
+    }
+
+    private fun drawQuote(
+        context: Context, canvas: Canvas, w: Float, h: Float, art: Bitmap?, accent: Int,
+        lines: List<String>, title: String, artist: String, bold: Typeface, medium: Typeface, textScale: Float,
+        karaoke: KaraokeFrame?, textColor: Int? = null, liked: Boolean = false, explicit: Boolean = false
+    ) {
+        val (c1, c2, c3) = palette(art, accent)
+        canvas.drawRect(0f, 0f, w, h, Paint().apply {
+            shader = LinearGradient(0f, 0f, w, h, intArrayOf(darken(c2, 0.7f), c1, darken(c3, 0.45f)), null, Shader.TileMode.CLAMP)
+        })
+        // fluid colour pools over the gradient; fixed positions, so the video backdrop stays still
+        fun pool(x: Float, y: Float, r: Float, color: Int) {
+            canvas.drawCircle(x, y, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(x, y, r, color, color and 0x00FFFFFF, Shader.TileMode.CLAMP)
+            })
+        }
+        pool(w * 0.10f, h * 0.12f, w * 0.80f, c2)
+        pool(w * 0.95f, h * 0.30f, w * 0.70f, c1)
+        pool(w * 0.20f, h * 0.88f, w * 0.75f, c3)
+        pool(w * 0.90f, h * 0.82f, w * 0.60f, darken(c2, 0.8f))
+        // a light shade keeps white text readable over bright covers
+        canvas.drawColor(Color.argb(105, 0, 0, 0))
+
+        // No panel: song header (cover, title, artist, heart, more) with the lyric large underneath, centred as one block
+        val left = 100f
+        val right = w - left
+        val cover = 176f
+        val gap = 64f
+        val lyric = textPaint(bold, 86f, textColor ?: Color.WHITE)
+        val groups = fitLyrics(lines, lyric, 86f * textScale, right - left, h * 0.56f)
+        val lyricH = blockHeight(groups, lyric.textSize)
+        val top = (h - (cover + gap + lyricH)) / 2f
+        // Same rounded panel as the Sticker card
+        canvas.drawRoundRect(RectF(left - 44f, top - 56f, right + 44f, top + cover + gap + lyricH + 56f), 44f, 44f,
+            textPaint(medium, 1f, Color.argb(105, 0, 0, 0)))
+        drawCover(canvas, art, RectF(left, top, left + cover, top + cover), 18f)
+
+        val midY = top + cover / 2f
+        val dot = textPaint(medium, 1f, Color.WHITE)
+        for (i in 0..2) canvas.drawCircle(right - 6f - i * 21f, midY - 26f, 6.5f, dot)
+        val heart = 60f
+        val heartLeft = right - 54f - 40f - heart
+        drawHeart(canvas, heartLeft, midY - 26f - heart * 0.46f, heart, liked, accent)
+
+        val x = left + cover + 36f
+        val metaW = heartLeft - 28f - x
+        val titlePaint = textPaint(bold, 48f, Color.WHITE)
+        val artistPaint = textPaint(medium, 42f, Color.argb(205, 255, 255, 255))
+        val badge = 38f
+        val shownTitle = fit(title, titlePaint, metaW - if (explicit) badge + 16f else 0f)
+        canvas.drawText(shownTitle, x, midY - 10f, titlePaint)
+        if (explicit) {
+            val bx = x + titlePaint.measureText(shownTitle) + 16f
+            canvas.drawRoundRect(RectF(bx, midY - 45f, bx + badge, midY - 45f + badge), 7f, 7f, textPaint(medium, 1f, Color.argb(225, 255, 255, 255)))
+            val e = textPaint(bold, 26f, Color.argb(230, 0, 0, 0)).apply { textAlign = Paint.Align.CENTER }
+            canvas.drawText("E", bx + badge / 2f, midY - 45f + badge / 2f + 9f, e)
+        }
+        canvas.drawText(fit(artist, artistPaint, metaW), x, midY + 50f, artistPaint)
+
+        drawLyrics(canvas, groups, lyric, left, top + cover + gap, karaoke)
+        drawBrand(context, canvas, left, h - (if (h > w * 1.5f) 300f else 90f), 44f, alpha = 200)
+    }
+
+    /** The app's like heart: filled in the song colour when [liked], a white outline when not. */
+    private fun drawHeart(canvas: Canvas, left: Float, top: Float, size: Float, liked: Boolean, accent: Int) {
+        // same outline as the Material "favorite" icon, on its 24 x 24 grid (the shape spans x 2..22, y 3..21.35)
+        val path = Path().apply {
+            moveTo(12f, 21.35f)
+            lineTo(10.55f, 20.03f)
+            cubicTo(5.4f, 15.36f, 2f, 12.28f, 2f, 8.5f)
+            cubicTo(2f, 5.42f, 4.42f, 3f, 7.5f, 3f)
+            cubicTo(9.24f, 3f, 10.91f, 3.81f, 12f, 5.09f)
+            cubicTo(13.09f, 3.81f, 14.76f, 3f, 16.5f, 3f)
+            cubicTo(19.58f, 3f, 22f, 5.42f, 22f, 8.5f)
+            cubicTo(22f, 12.28f, 18.6f, 15.36f, 13.45f, 20.04f)
+            close()
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (liked) blend(accent, Color.WHITE, 0.25f) else Color.WHITE
+            style = if (liked) Paint.Style.FILL else Paint.Style.STROKE
+            strokeWidth = 2f
+            strokeJoin = Paint.Join.ROUND
+        }
+        canvas.save()
+        canvas.translate(left, top)
+        canvas.scale(size / 20f, size / 20f)
+        canvas.translate(-2f, -3f)
+        canvas.drawPath(path, paint)
+        canvas.restore()
+    }
+
+    /**
+     * Draws the white Mixtape lockup (note-M mark + wordmark, a vector) with its left edge at [x] (right edge when
+     * [anchorRight]) and centred on [cy]. Returns the width drawn.
+     */
+    private fun drawBrand(
+        context: Context, canvas: Canvas, x: Float, cy: Float, height: Float,
+        color: Int = Color.WHITE, alpha: Int = 255, anchorRight: Boolean = false
+    ): Float {
+        val d = ContextCompat.getDrawable(context, R.drawable.ic_mixtape_logo_white)?.mutate() ?: return 0f
+        val width = height * BRAND_ASPECT
+        val left = if (anchorRight) x - width else x
+        d.setTint(color or 0xFF000000.toInt())
+        d.alpha = alpha.coerceIn(0, 255)
+        d.setBounds(left.roundToInt(), (cy - height / 2f).roundToInt(), (left + width).roundToInt(), (cy + height / 2f).roundToInt())
+        d.draw(canvas)
+        return width
+    }
+
+    /**
+     * One wrapped row of a lyric line. Without [karaoke] it is plain text; with it the row is dim and a bright, softly
+     * feathered fill sweeps across it as the line is sung ([rowStart] = index of the row's first character in the line).
+     */
+    private fun drawLyricRow(
+        canvas: Canvas, row: String, rowStart: Int, x: Float, baseline: Float, paint: Paint,
+        lineIndex: Int, karaoke: KaraokeFrame?
+    ) {
+        if (karaoke == null || row.isEmpty()) {
+            canvas.drawText(row, x, baseline, paint)
+            return
+        }
+        val rgb = paint.color and 0x00FFFFFF
+        val lit = 0xFF000000.toInt() or rgb
+        val dim = Paint(paint).apply {
+            color = (KARAOKE_DIM_ALPHA shl 24) or rgb
+            clearShadowLayer()
+        }
+        canvas.drawText(row, x, baseline, dim)
+
+        val sungInRow = (karaoke.sungChars(lineIndex) - rowStart).coerceIn(0f, row.length.toFloat())
+        if (sungInRow <= 0f) return
+        val size = paint.textSize
+        val whole = sungInRow.toInt().coerceAtMost(row.length)
+        var fillW = paint.measureText(row, 0, whole)
+        if (whole < row.length) fillW += paint.measureText(row, whole, whole + 1) * (sungInRow - whole)
+        val total = paint.measureText(row)
+        val left = when (paint.textAlign) {
+            Paint.Align.CENTER -> x - total / 2f
+            Paint.Align.RIGHT -> x - total
+            else -> x
+        }
+        val top = baseline - size * 1.3f
+        val bottom = baseline + size * 0.6f
+        if (sungInRow >= row.length) {
+            canvas.drawText(row, x, baseline, Paint(paint).apply { color = lit })
+            return
+        }
+        val feather = size * 0.5f
+        // glow (the paint's shadow) only where the text is fully lit ...
+        canvas.save()
+        canvas.clipRect(left - 60f, top, left + fillW - feather, bottom)
+        canvas.drawText(row, x, baseline, Paint(paint).apply { color = lit })
+        canvas.restore()
+        // ... and the feathered edge of the fill on top, without shadow
+        val edge = Paint(paint).apply {
+            clearShadowLayer()
+            shader = LinearGradient(
+                left, 0f, left + fillW + feather, 0f,
+                intArrayOf(lit, lit, rgb), floatArrayOf(0f, fillW / (fillW + feather), 1f), Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawText(row, x, baseline, edge)
+    }
+
     private fun drawCover(canvas: Canvas, art: Bitmap?, rect: RectF, radius: Float) {
         canvas.save()
         canvas.clipPath(Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) })
@@ -472,7 +855,11 @@ object LyricsCardRenderer {
 
     // ---------------------------------------------------------------------------------------------------------
 
-    private const val TAG = "Mixtape"
+    /** Width / height of the lockup vector (viewport 885 x 185). */
+    private const val BRAND_ASPECT = 885f / 185f
+
+    /** Alpha of lyrics that are not sung yet in the karaoke video. */
+    private const val KARAOKE_DIM_ALPHA = 92
     /** Line height inside one (wrapped) lyric line. */
     private const val LINE_HEIGHT = 1.24f
 

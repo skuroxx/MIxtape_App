@@ -276,4 +276,42 @@ class ChunkedRangeDataSourceTest {
             assertTrue(e.message!!.contains("expected"))
         }
     }
+
+    /** BUG-03: a connection cut on the very first open (no byte read yet) gets one local retry instead of failing the load. */
+    @Test
+    fun droppedConnectionOnTheFirstOpenIsRetriedOnce() {
+        val url = "https://rr1.googlevideo.com/videoplayback?id=first0&itag=140&range=0-1"
+        ChunkedReads.mark(url)
+        val total = data(300_000)
+        val flaky = ScriptedDataSource(total, failOpen = { n -> if (n == 1) java.net.SocketException("Connection reset") else null })
+        assertArrayEquals(total, readAll(ChunkedRangeDataSource(flaky, 512L * 1024L), url))
+        assertTrue(flaky.opens >= 2)
+    }
+
+    @Test
+    fun repeatedFirstOpenDropsStillFailAfterOneRetry() {
+        val url = "https://rr1.googlevideo.com/videoplayback?id=first2&itag=140&range=0-1"
+        ChunkedReads.mark(url)
+        val dead = ScriptedDataSource(data(1000), failOpen = { java.net.SocketException("Connection reset") })
+        try {
+            readAll(ChunkedRangeDataSource(dead, 512L * 1024L), url)
+            org.junit.Assert.fail("a persistent failure must surface")
+        } catch (e: java.io.IOException) {
+            assertEquals(2, dead.opens)
+        }
+    }
+
+    /** Offline (DNS) failures must not be retried locally: the player's retry waits for the network instead. */
+    @Test
+    fun offlineFailureOnTheFirstOpenFailsAtOnce() {
+        val url = "https://rr1.googlevideo.com/videoplayback?id=firstdns&itag=140&range=0-1"
+        ChunkedReads.mark(url)
+        val offline = ScriptedDataSource(data(1000), failOpen = { java.net.UnknownHostException("no dns") })
+        try {
+            readAll(ChunkedRangeDataSource(offline, 512L * 1024L), url)
+            org.junit.Assert.fail("offline must fail fast")
+        } catch (e: java.io.IOException) {
+            assertEquals(1, offline.opens)
+        }
+    }
 }

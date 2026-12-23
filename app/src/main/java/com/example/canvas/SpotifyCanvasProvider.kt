@@ -283,7 +283,53 @@ class SpotifyCanvasProvider(
         }
     }
 
+    @Volatile private var canvasHash: String = SpotifyCanvasQuery.KNOWN_HASH
+    @Volatile private var hashCheckedAt = 0L
+
+    /** Asks the way today's web player does; the old endpoint is only a fallback for when that query fails outright. */
     private suspend fun canvasUrl(trackUri: String, token: String, clientToken: String): String? {
+        var answer = queryCanvas(trackUri, token, clientToken)
+        if (answer == SpotifyCanvasQuery.Answer.Failed && refreshCanvasHash()) {
+            answer = queryCanvas(trackUri, token, clientToken)
+        }
+        return when (val a = answer) {
+            is SpotifyCanvasQuery.Answer.Found -> a.url
+            SpotifyCanvasQuery.Answer.None -> null
+            SpotifyCanvasQuery.Answer.Failed -> legacyCanvasUrl(trackUri, token, clientToken)
+        }
+    }
+
+    private suspend fun queryCanvas(trackUri: String, token: String, clientToken: String): SpotifyCanvasQuery.Answer {
+        val body = SpotifyCanvasQuery.body(trackUri, canvasHash).toRequestBody("application/json".toMediaType())
+        return try {
+            val req = authed(Request.Builder().url(SpotifyCanvasQuery.ENDPOINT).post(body), token, clientToken).build()
+            SpotifyCanvasQuery.parse(guarded(req).text)
+        } catch (r: SpotifyAuthRejected) {
+            throw r
+        } catch (e: IOException) {
+            if (now() < pausedUntil) throw e     // rate limited: do not try another route
+            SpotifyCanvasQuery.Answer.Failed
+        }
+    }
+
+    /** Reads the live query hash from the web player's scripts, at most every 30 minutes. True when it changed. */
+    private suspend fun refreshCanvasHash(): Boolean {
+        if (now() - hashCheckedAt < 30 * 60_000L) return false
+        hashCheckedAt = now()
+        suspend fun get(url: String): String? = suspendRunCatching {
+            http.exec(Request.Builder().url(url).header("User-Agent", WEB_UA).build()).takeIf { it.ok }?.text
+        }.getOrNull()
+        val page = get("https://open.spotify.com/") ?: return false
+        for (script in SpotifyCanvasQuery.scripts(page).take(6)) {
+            val found = get(script)?.let(SpotifyCanvasQuery::hashIn) ?: continue
+            val changed = found != canvasHash
+            canvasHash = found
+            return changed
+        }
+        return false
+    }
+
+    private suspend fun legacyCanvasUrl(trackUri: String, token: String, clientToken: String): String? {
         val req = Request.Builder().url("https://spclient.wg.spotify.com/canvaz-cache/v0/canvases")
             .header("Authorization", "Bearer $token")
             .header("Client-Token", clientToken)
@@ -331,7 +377,7 @@ class SpotifyCanvasProvider(
 
     private companion object {
         // Values SimpMusic ships (core/service/spotify SpotifyClientBody / SpotifyClient).
-        const val GUEST_TIMEOUT_MS = 8_000L
+        const val GUEST_TIMEOUT_MS = 3_000L
         const val GUEST_REFUSED_PAUSE_MS = 6 * 60 * 60_000L
         const val GUEST_ERROR_PAUSE_MS = 30 * 60_000L
         const val CLIENT_VERSION = "1.2.62.476.g2ad6e7f3"

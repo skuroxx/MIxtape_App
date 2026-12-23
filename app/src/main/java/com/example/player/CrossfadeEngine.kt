@@ -232,6 +232,11 @@ internal class CrossfadeEngine(
 
     /** DJ-style filter sweep during the fade (outgoing low-pass closes, incoming high-pass opens). */
     @Volatile var djMode: Boolean = false
+        set(value) {
+            // Switching it off in the middle of a fade must not leave the filters stuck on.
+            if (field && !value && phase == Phase.FADING) hostRef?.setDjFilters(null, null)
+            field = value
+        }
     @Volatile var curve: CrossfadeCurve = CrossfadeCurve.SMOOTH_S_CURVE
 
     fun attachHost(host: CrossfadeDeckHost?) {
@@ -462,7 +467,7 @@ internal class CrossfadeEngine(
             val gains = CrossfadeVolumeCurve.computeGains(currentProgress, curve)
             host.setOutgoingVolume((outgoingBaseFactor * master * duckFactor * gains.outgoing).coerceIn(0f, 1f))
             host.setActiveVolume((incomingBaseFactor * master * duckFactor * gains.incoming).coerceIn(0f, 1f))
-            if (djMode || curve == CrossfadeCurve.DJ_EQ_CUT) {
+            if (djMode) {
                 val (outSpec, inSpec) = DjSweepCurve.specs(currentProgress)
                 host.setDjFilters(outSpec, inSpec)
             }

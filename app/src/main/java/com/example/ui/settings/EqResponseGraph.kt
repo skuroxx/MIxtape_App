@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -92,27 +93,48 @@ fun EqResponseSection(profile: EqProfile, direct: Boolean, bypass: List<BypassMo
     val loudestDb = remember(applied, effective) { (applied.maxOrNull() ?: 0.0) + effective.gainDb }
 
     val raw = remember(measurement) { measurement?.let { AutoEqCsv.resample(it.freqHz, it.rawDb, grid) } }
-    val target = remember(measurement) {
+    val target = remember(measurement, profile.autoEqProfile) {
         measurement?.takeIf { it.hasTarget() }?.let { AutoEqCsv.resample(it.freqHz, it.targetDb, grid) }
+    }?.let { base ->
+        val t = com.example.audio.autoeq.AutoEqTuning.read(profile.autoEqProfile)
+        DoubleArray(grid.size) { i -> base[i] + t.responseDb(grid[i]) }
     }
     val corrected = remember(raw, applied) { raw?.let { r -> DoubleArray(grid.size) { i -> r[i] + applied[i] } } }
 
     val colors = MaterialTheme.colorScheme
     val series = remember(applied, raw, target, corrected, colors) {
         buildList {
-            if (raw != null) add(GraphSeries("Headphone (measured)", raw, colors.onSurfaceVariant))
+            if (raw != null) add(GraphSeries("Measured", raw, colors.onSurfaceVariant))
             if (target != null) add(GraphSeries("Target", target, colors.tertiary, dashed = true))
             if (corrected != null) add(GraphSeries("Corrected", corrected, colors.primary, widthDp = 3f))
-            add(GraphSeries("Applied filters", applied, colors.secondary, widthDp = if (corrected == null) 3f else 1.5f))
+            add(GraphSeries("EQ", applied, colors.secondary, widthDp = if (corrected == null) 3f else 1.5f))
         }
     }
 
+    // Nothing to draw: every filter is off (or bypassed) and there is no headphone measurement. A flat line says
+    // nothing, so show a short explanation instead of an empty graph.
+    val nothingToDraw = raw == null && !loading && applied.all { kotlin.math.abs(it) < 1e-6 }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Surface(color = Mx.slab, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ResponseCanvas(grid, series, Modifier.fillMaxWidth().height(200.dp))
-                FrequencyAxis(Modifier.fillMaxWidth().height(16.dp))
-                series.forEach { s -> LegendRow(s) }
+            if (nothingToDraw) {
+                Box(Modifier.fillMaxWidth().height(120.dp).padding(16.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (direct) "Nothing is applied while a bypass mode is on."
+                        else "The equalizer is off, so there is no curve yet. Turn it on and pick a preset to see the response.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Mx.mist,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
+            } else {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ResponseCanvas(grid, series, Modifier.fillMaxWidth().height(200.dp))
+                    FrequencyAxis(Modifier.fillMaxWidth().height(16.dp))
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        series.asReversed().forEach { s -> LegendRow(s) }
+                    }
+                }
             }
         }
         val note = when {
@@ -125,13 +147,16 @@ fun EqResponseSection(profile: EqProfile, direct: Boolean, bypass: List<BypassMo
                 "The measurement couldn't be loaded, so only the applied filters are shown."
             else -> "No measurement for this profile (it was imported or AutoEq is off), so only the applied filters are shown."
         }
-        Text(note, style = MaterialTheme.typography.bodySmall, color = Mx.mist, modifier = Modifier.padding(horizontal = 8.dp))
+        if (!nothingToDraw) {
+            Text(note, style = MaterialTheme.typography.bodySmall, color = Mx.mist, modifier = Modifier.padding(horizontal = 8.dp))
+        }
         if (!direct && loudestDb > 0.5) {
+            // A heads-up, not an error: the limiter already prevents clipping, so this uses the neutral accent colour.
             Text(
                 String.format(java.util.Locale.US, "Headroom: the loudest boost is %+.1f dB after the preamps. The limiter prevents clipping, " +
                     "but lowering a preamp will keep peaks cleaner.", loudestDb),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
+                color = MaterialTheme.colorScheme.tertiary,
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
         }

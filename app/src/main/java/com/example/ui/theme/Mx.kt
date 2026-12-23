@@ -11,7 +11,10 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * Mixtape design tokens, the one place screens read from instead of hard-coding hex values.
@@ -65,28 +68,38 @@ object Mx {
         @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.error
 }
 
-/** Corner radii follow hierarchy: the bigger and more important the surface, the rounder it is. */
+/**
+ * Corner radii follow hierarchy: the bigger and more important the surface, the rounder it is.
+ * The whole scale sits between 12 and 24 dp (steps of 4): cover 12, control 16, coverLarge 16, slab 20, hero and
+ * sheet 24. Pills are fully round.
+ */
 object MxShape {
+    /** Small controls. */
+    val small = RoundedCornerShape(8.dp)
+
+    /** Compact surfaces. */
+    val compact = RoundedCornerShape(12.dp)
+
     /** Small album art in lists and rows. */
     val cover = RoundedCornerShape(12.dp)
 
     /** Cover art on shelves and grids. */
-    val coverLarge = RoundedCornerShape(18.dp)
+    val coverLarge = RoundedCornerShape(16.dp)
 
     /** Text fields and non-pill buttons. */
     val control = RoundedCornerShape(16.dp)
 
     /** Grouped content surfaces. */
-    val slab = RoundedCornerShape(22.dp)
+    val slab = RoundedCornerShape(20.dp)
 
     /** Hero cards. */
-    val hero = RoundedCornerShape(30.dp)
+    val hero = RoundedCornerShape(24.dp)
 
     /** Chips, buttons, icon buttons. */
     val pill = CircleShape
 
-    /** M3 Expressive bottom sheets: extra-large (32dp) top corners. */
-    val sheet = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+    /** Bottom sheets: 24 dp top corners, the top of the scale. */
+    val sheet = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 }
 
 /** M3 Expressive sheet drag handle: a wider, softer pill with more room around it. */
@@ -100,8 +113,13 @@ fun MxSheetHandle() {
     )
 }
 
-/** Spacing scale (dp). */
+/** Spacing scale (dp): everything is a multiple of 4, and most gaps are 8, 16 or 24. */
 object MxSpace {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 16.dp
+    val lg = 24.dp
+
     /** Left/right screen margin. */
     val gutter = 20.dp
 
@@ -109,5 +127,40 @@ object MxSpace {
     val gap = 12.dp
 
     /** Space above a section heading. */
-    val section = 26.dp
+    val section = 24.dp
+
+    val xl = 32.dp
+    val xxl = 40.dp
+}
+
+/**
+ * The type scale: screen title 28 to 32 sp, section 20, primary 16, secondary 14, metadata 12. These are styles only;
+ * the caller picks the colour ([Mx.ink], [Mx.mist], [Mx.fog]). Weights stay at Medium / SemiBold: bold is kept for
+ * screen titles so headings stand out without everything being heavy.
+ */
+object MxType {
+    val screenTitle: TextStyle
+        @Composable @ReadOnlyComposable get() = MaterialTheme.typography.headlineLarge.copy(
+            fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp
+        )
+
+    val section: TextStyle
+        @Composable @ReadOnlyComposable get() = MaterialTheme.typography.titleLarge.copy(
+            fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp
+        )
+
+    val primary: TextStyle
+        @Composable @ReadOnlyComposable get() = MaterialTheme.typography.bodyLarge.copy(
+            fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium
+        )
+
+    val secondary: TextStyle
+        @Composable @ReadOnlyComposable get() = MaterialTheme.typography.bodyMedium.copy(
+            fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal
+        )
+
+    val meta: TextStyle
+        @Composable @ReadOnlyComposable get() = MaterialTheme.typography.labelMedium.copy(
+            fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.2.sp
+        )
 }

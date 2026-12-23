@@ -51,7 +51,8 @@ internal fun mapPipePipeAudio(raw: RawPipePipeAudio): PipePipeAudio? {
         itag = raw.itag,
         url = url,
         mimeType = buildMime(raw.baseMime, raw.codec),
-        bitrateBps = raw.averageBitrate.takeIf { it > 0 } ?: raw.bitrate,
+        // PipePipe's averageBitrate is in kbps (128, 160); bitrate is in bps.
+        bitrateBps = raw.averageBitrate.takeIf { it > 0 }?.let { if (it < 4_000) it * 1000 else it } ?: raw.bitrate,
         sampleRate = raw.sampleRate.takeIf { it > 0 } ?: 48_000,
         contentLengthBytes = raw.contentLength.takeIf { it > 0 } ?: 0L,
         approxDurationMs = raw.approxDurationMs.takeIf { it > 0 } ?: 0L,

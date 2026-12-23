@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.ui.draw.drawWithContent
+import com.example.ui.components.screenHeaderPanel
+import androidx.compose.foundation.layout.aspectRatio
 import com.example.ui.components.rubberBand
 import android.app.Activity
 import android.content.Intent
@@ -10,11 +15,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.graphics.lerp
 import com.example.ui.components.MxChip
 import com.example.ui.components.MxSectionHeader
-import com.example.ui.components.HeaderIconButton
 import com.example.ui.theme.Mx
 import com.example.ui.theme.MxShape
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.animation.animateColorAsState
@@ -29,7 +31,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,7 +38,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import com.example.ui.components.LargeScreenHeader
 import com.example.ui.components.songGlow
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -64,23 +64,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NorthWest
-import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.Mic
-import java.util.Locale
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -90,7 +83,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -123,9 +115,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.ui.components.ArtworkImage
 import com.example.ui.components.BrowseShelfCard
-import com.example.ui.components.ShimmerLoadingShelf
 import com.example.ui.components.TrackActionsSheet
-import com.example.ui.components.TrackRowItem
 
 private data class GenreTileSpec(
     val name: String,
@@ -250,7 +240,7 @@ fun SearchScreen(
 
     val genres = remember {
         listOf(
-            GenreTileSpec("Music", "Top Music Hits", Color(0xFF3E5BFF), R.drawable.img_disc_placeholder),
+            GenreTileSpec("Hits", "Top Music Hits", Color(0xFF3E5BFF), R.drawable.img_disc_placeholder),
             GenreTileSpec("Hip-Hop", "Hip-Hop Rap Hits", Color(0xFF0F766E), R.drawable.img_disc_placeholder),
             GenreTileSpec("Pop", "Pop Top Charts", Color(0xFFB13BA8), R.drawable.img_disc_placeholder),
             GenreTileSpec("Electronic", "Electronic Dance Mix", Color(0xFF7443E0), R.drawable.img_disc_placeholder),
@@ -281,40 +271,26 @@ fun SearchScreen(
             GenreTileSpec("Rainy Day", "Rainy Day Songs", Color(0xFF0B6BB5), R.drawable.img_disc_placeholder)
         )
     }
-    // 0 = Moods, 1 = Genres
-    var browseTab by androidx.compose.runtime.saveable.rememberSaveable {
-        androidx.compose.runtime.mutableIntStateOf(0)
-    }
     val trending = remember(trendingQueries) { trendingQueries.ifEmpty { DEFAULT_TRENDING_QUERIES } }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .songGlow(MaterialTheme.colorScheme.primary, if (playbackState.currentTrack != null) 1f else 0.45f)
             .testTag("search_screen")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .screenHeaderPanel()
                 .statusBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            SearchPillBar(
-                query = query,
-                placeholder = "Songs, artists, albums, or lyrics",
-                isFocused = isFieldFocused,
-                hideCursor = isPlayerExpanded,
-                onFocusChange = { isFieldFocused = it },
-                onQueryChange = onQueryChange,
-                onClear = onClearSearch,
-                onSubmit = {
-                    dismissInput()
-                    if (query.isNotBlank()) onSubmitSearch(query)
-                },
-                onVoice = launchVoiceSearch,
+            Text(
+                text = "Search",
+                style = com.example.ui.theme.MxType.screenTitle,
+                color = Mx.ink,
                 modifier = Modifier.weight(1f)
             )
             com.example.ui.components.UserInitialButton(
@@ -323,11 +299,39 @@ fun SearchScreen(
                 modifier = Modifier.testTag("search_profile_button")
             )
         }
+        // back closes the recent / trending list and returns to the categories
+        androidx.activity.compose.BackHandler(enabled = isFieldFocused && searchState == null) { dismissInput() }
+        SearchPillBar(
+            query = query,
+            placeholder = "Artists, Songs, Lyrics & More",
+            isFocused = isFieldFocused,
+            hideCursor = isPlayerExpanded,
+            onFocusChange = { isFieldFocused = it },
+            onQueryChange = onQueryChange,
+            onClear = onClearSearch,
+            onSubmit = {
+                dismissInput()
+                if (query.isNotBlank()) onSubmitSearch(query)
+            },
+            onVoice = launchVoiceSearch,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
+        )
 
         val activeResultsShown = searchState != null
 
+        val slide = remember { androidx.compose.animation.core.Animatable(0f) }
+        var lastCategory by remember { androidx.compose.runtime.mutableIntStateOf(selectedCategory.ordinal) }
+        androidx.compose.runtime.LaunchedEffect(selectedCategory) {
+            val dir = (selectedCategory.ordinal - lastCategory).coerceIn(-1, 1)
+            lastCategory = selectedCategory.ordinal
+            slide.snapTo(dir.toFloat())
+            slide.animateTo(0f, androidx.compose.animation.core.tween(320))
+        }
         LazyColumn(
-            modifier = Modifier.fillMaxSize().rubberBand(),
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                translationX = slide.value * size.width / 4f
+                alpha = 1f - kotlin.math.abs(slide.value)
+            }.rubberBand(),
             contentPadding = PaddingValues(bottom = bottomContentPadding + 16.dp)
         ) {
             // Autocomplete suggestions
@@ -361,7 +365,7 @@ fun SearchScreen(
                             color = Mx.ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).mxMarquee()
                         )
                         Icon(
                             imageVector = Icons.Filled.NorthWest,
@@ -401,425 +405,150 @@ fun SearchScreen(
             when (searchState) {
                 null -> {
                     if (suggestions.isEmpty()) {
-                        // 0. Featured editorial banners + Popular Today + Playlist shelf
-                        val bannerTints = listOf(Color(0xFFF3F4F6), Color(0xFFBBDDFD), Color(0xFFFDE2D8))
-                        val bannerCards = featuredVisualCards.take(4)
-                        if (bannerCards.isNotEmpty()) {
-                            item(key = "search_featured_banners", contentType = "banner_row") {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    itemsIndexed(
-                                        items = bannerCards,
-                                        key = { idx, card -> "banner_${card.id}_$idx" },
-                                        contentType = { _, _ -> "featured_banner" }
-                                    ) { idx, card ->
-                                        val bg = bannerTints[idx % bannerTints.size]
-                                        Box(
-                                            modifier = Modifier
-                                                .width(282.dp)
-                                                .height(126.dp)
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .background(bg)
-                                                .clickable {
-                                                    if (card.type == BrowseItemType.SONG) {
-                                                        onPlayTrack(card.toTrackItem(), listOf(card.toTrackItem()))
-                                                    } else {
-                                                        onOpenCollection(card)
-                                                    }
-                                                }
-                                        ) {
-                                            ArtworkImage(
-                                                url = card.thumbnailUrl,
-                                                contentDescription = card.title,
-                                                decodeSizePx = 300,
-                                                shape = RoundedCornerShape(0.dp),
-                                                modifier = Modifier
-                                                    .width(140.dp)
-                                                    .fillMaxHeight()
-                                                    .align(Alignment.CenterEnd)
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(150.dp)
-                                                    .fillMaxHeight()
-                                                    .align(Alignment.CenterEnd)
-                                                    .background(Brush.horizontalGradient(listOf(bg, Color.Transparent)))
-                                            )
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxHeight()
-                                                    .width(168.dp)
-                                                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                                                verticalArrangement = Arrangement.SpaceBetween
+                        if (isFieldFocused) {
+                            // 1. Recent searches: a tidy list, each row with its own bin
+                            if (searchHistory.isNotEmpty()) {
+                                item(key = "recent_header", contentType = "section_header") {
+                                    MxSectionHeader(
+                                        title = stringResource(R.string.search_recent_title),
+                                        modifier = Modifier.padding(top = 0.dp),
+                                        action = {
+                                            TextButton(
+                                                onClick = onClearHistory,
+                                                modifier = Modifier.testTag("clear_search_history_btn")
                                             ) {
-                                                Text(
-                                                    text = card.title.uppercase(),
-                                                    color = Color(0xFF0E1015),
-                                                    fontSize = 18.sp,
-                                                    lineHeight = 22.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
+                                                Icon(
+                                                    imageVector = Icons.Filled.Delete,
+                                                    contentDescription = null,
+                                                    tint = Mx.accentText,
+                                                    modifier = Modifier.size(16.dp)
                                                 )
+                                                Spacer(Modifier.width(4.dp))
                                                 Text(
-                                                    text = card.subtitle.ifBlank { "Discover songs" },
-                                                    color = Color(0xFF0E1015).copy(alpha = 0.62f),
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    stringResource(R.string.search_clear_history),
+                                                    color = Mx.accentText,
+                                                    style = MaterialTheme.typography.labelMedium
                                                 )
                                             }
                                         }
-                                    }
+                                    )
                                 }
-                            }
-                        }
-
-                        val popularCards = featuredVisualCards.drop(2).ifEmpty { featuredVisualCards }
-                        if (popularCards.isNotEmpty()) {
-                            item(key = "search_popular_today") {
-                                Column(modifier = Modifier.padding(top = 14.dp, bottom = 6.dp)) {
+                                val recentSlice = searchHistory.take(6)
+                                itemsIndexed(
+                                    items = recentSlice,
+                                    key = { idx, q -> "hist_${q}_$idx" },
+                                    contentType = { _, _ -> "history_row" }
+                                ) { _, historyQuery ->
                                     Row(
                                         modifier = Modifier
+                                            .animateItem()
                                             .fillMaxWidth()
-                                            .padding(horizontal = 20.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                            .clickable {
+                                                dismissInput()
+                                                onSubmitSearch(historyQuery)
+                                            }
+                                            .padding(start = 20.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(Mx.slabHigh),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.History,
+                                                contentDescription = null,
+                                                tint = Mx.mist,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(14.dp))
                                         Text(
-                                            text = "Popular Today",
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            color = Mx.ink
+                                            text = historyQuery,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = Mx.ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f).mxMarquee()
                                         )
-                                        Text(
-                                            text = "See all >",
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontSize = 13.sp,
-                                            modifier = Modifier.clickable {
-                                                dismissInput()
-                                                onSubmitSearch("Top songs today")
-                                            }
-                                        )
-                                    }
-                                    Spacer(Modifier.height(12.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 20.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                    ) {
-                                        itemsIndexed(
-                                            items = popularCards,
-                                            key = { idx, card -> "pop_${card.id}_$idx" },
-                                            contentType = { _, _ -> "popular_card" }
-                                        ) { _, card ->
-                                            Column(
-                                                modifier = Modifier
-                                                    .width(140.dp)
-                                                    .clickable {
-                                                        if (card.type == BrowseItemType.SONG) {
-                                                            onPlayTrack(card.toTrackItem(), listOf(card.toTrackItem()))
-                                                        } else {
-                                                            onOpenCollection(card)
-                                                        }
-                                                    }
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(140.dp)
-                                                        .clip(RoundedCornerShape(16.dp))
-                                                        .background(Color(0xFF181A20))
-                                                ) {
-                                                    ArtworkImage(
-                                                        url = card.thumbnailUrl,
-                                                        contentDescription = card.title,
-                                                        decodeSizePx = 300,
-                                                        shape = RoundedCornerShape(16.dp),
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .padding(10.dp)
-                                                            .size(28.dp)
-                                                            .align(Alignment.BottomStart)
-                                                            .clip(CircleShape)
-                                                            .background(Color.Black.copy(alpha = 0.52f)),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Filled.PlayArrow,
-                                                            contentDescription = "Play",
-                                                            tint = Color.White,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                    }
-                                                }
-                                                Spacer(Modifier.height(8.dp))
-                                                Text(
-                                                    text = card.title,
-                                                    color = Color.White,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = card.subtitle,
-                                                    color = Color.White.copy(alpha = 0.52f),
-                                                    fontSize = 12.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
+                                        IconButton(onClick = { onDeleteHistory(historyQuery) }) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Delete,
+                                                contentDescription = "Remove search history item",
+                                                tint = Mx.fog,
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        // 1. Recent searches: a tidy list, each row with its own bin
-                        if (searchHistory.isNotEmpty()) {
-                            item(key = "recent_header", contentType = "section_header") {
-                                MxSectionHeader(
-                                    title = stringResource(R.string.search_recent_title),
-                                    modifier = Modifier.padding(top = 0.dp),
-                                    action = {
-                                        TextButton(
-                                            onClick = onClearHistory,
-                                            modifier = Modifier.testTag("clear_search_history_btn")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Delete,
-                                                contentDescription = null,
-                                                tint = Mx.accentText,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                stringResource(R.string.search_clear_history),
-                                                color = Mx.accentText,
-                                                style = MaterialTheme.typography.labelMedium
-                                            )
-                                        }
-                                    }
-                                )
+                            // 2. Trending searches: ranked list
+                            item(key = "trending_header", contentType = "section_header") {
+                                MxSectionHeader(title = "Trending searches")
                             }
-                            val recentSlice = searchHistory.take(6)
+                            val trendingSlice = trending.take(6)
                             itemsIndexed(
-                                items = recentSlice,
-                                key = { idx, q -> "hist_${q}_$idx" },
-                                contentType = { _, _ -> "history_row" }
-                            ) { _, historyQuery ->
+                                items = trendingSlice,
+                                key = { idx, q -> "trend_${q}_$idx" },
+                                contentType = { _, _ -> "trending_row" }
+                            ) { rank, trendQuery ->
                                 Row(
                                     modifier = Modifier
-                                        .animateItem()
                                         .fillMaxWidth()
                                         .clickable {
                                             dismissInput()
-                                            onSubmitSearch(historyQuery)
+                                            onSubmitSearch(trendQuery)
                                         }
-                                        .padding(start = 20.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                                        .padding(horizontal = 20.dp, vertical = 11.dp)
+                                        .testTag("search_trending_$rank"),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(Mx.slabHigh),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.History,
-                                            contentDescription = null,
-                                            tint = Mx.mist,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.width(14.dp))
                                     Text(
-                                        text = historyQuery,
+                                        text = "${rank + 1}",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (rank < 3) Mx.accentText else Mx.fog,
+                                        modifier = Modifier.width(28.dp)
+                                    )
+                                    Text(
+                                        text = trendQuery,
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = Mx.ink,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1f).mxMarquee()
                                     )
-                                    IconButton(onClick = { onDeleteHistory(historyQuery) }) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Delete,
-                                            contentDescription = "Remove search history item",
-                                            tint = Mx.fog,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // 2. Trending searches: ranked list
-                        item(key = "trending_header", contentType = "section_header") {
-                            MxSectionHeader(title = "Trending searches")
-                        }
-                        val trendingSlice = trending.take(6)
-                        itemsIndexed(
-                            items = trendingSlice,
-                            key = { idx, q -> "trend_${q}_$idx" },
-                            contentType = { _, _ -> "trending_row" }
-                        ) { rank, trendQuery ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        dismissInput()
-                                        onSubmitSearch(trendQuery)
-                                    }
-                                    .padding(horizontal = 20.dp, vertical = 11.dp)
-                                    .testTag("search_trending_$rank"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${rank + 1}",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = if (rank < 3) Mx.accentText else Mx.fog,
-                                    modifier = Modifier.width(28.dp)
-                                )
-                                Text(
-                                    text = trendQuery,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = Mx.ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.NorthWest,
-                                    contentDescription = null,
-                                    tint = Mx.fog,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-
-                        // 3. Browse all: Moods / Genres grid of colour tiles with tilted cover art
-                        item(key = "browse_header", contentType = "section_header") {
-                            MxSectionHeader(
-                                title = "Browse all",
-                                action = {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        listOf("Moods", "Genres").forEachIndexed { i, label ->
-                                            MxChip(
-                                                label = label,
-                                                selected = browseTab == i,
-                                                onClick = { browseTab = i },
-                                                modifier = Modifier.testTag("search_browse_tab_$i")
-                                            )
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                        val browseTiles = if (browseTab == 0) moods else genres
-                        val browseRows = browseTiles.withIndex().toList().chunked(2)
-                        items(
-                            count = browseRows.size,
-                            key = { "browse_${browseTab}_$it" },
-                            contentType = { "browse_row" }
-                        ) { r ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 5.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                browseRows[r].forEach { (index, tile) ->
-                                    BrowseTile(
-                                        spec = tile,
-                                        coverUrl = browseCoverUrls.takeIf { it.isNotEmpty() }
-                                            ?.let { it[(index + browseTab * 5) % it.size] },
-                                        onClick = {
-                                            dismissInput()
-                                            onSubmitSearch(tile.query)
-                                        },
-                                        modifier = Modifier.weight(1f)
+                                    Icon(
+                                        imageVector = Icons.Filled.NorthWest,
+                                        contentDescription = null,
+                                        tint = Mx.fog,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
-                                if (browseRows[r].size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
 
-                        // 4. Wide playlist / mix cards
-                        if (featuredVisualCards.isNotEmpty()) {
-                            item(key = "visual_playlists_header", contentType = "section_header") {
-                                MxSectionHeader(title = "Mixes & playlists")
-                            }
-                            item(key = "visual_playlists_row", contentType = "visual_row") {
-                                val visualSlice = remember(featuredVisualCards) { featuredVisualCards.take(8) }
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                        // 3. Browse categories: two-column artist tiles
+                        if (!isFieldFocused) {
+                            val rows = (genres + moods).chunked(2)
+                            items(count = rows.size, key = { "browse_$it" }, contentType = { "browse_row" }) { r ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    itemsIndexed(
-                                        items = visualSlice,
-                                        key = { idx, card -> "vis_${card.id}_$idx" },
-                                        contentType = { _, _ -> "visual_card" }
-                                    ) { _, card ->
-                                        Box(
-                                            modifier = Modifier
-                                                .width(232.dp)
-                                                .height(130.dp)
-                                                .clip(MxShape.slab)
-                                                .background(Mx.slabHigh)
-                                                .pressScale {
-                                                    if (card.type == BrowseItemType.SONG) {
-                                                        onPlayTrack(card.toTrackItem(), listOf(card.toTrackItem()))
-                                                    } else {
-                                                        onOpenCollection(card)
-                                                    }
-                                                }
-                                        ) {
-                                            ArtworkImage(
-                                                url = card.thumbnailUrl,
-                                                contentDescription = card.title,
-                                                decodeSizePx = 300,
-                                                shape = MxShape.slab,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(
-                                                        Brush.verticalGradient(
-                                                            0f to Color.Transparent,
-                                                            0.45f to Color.Black.copy(alpha = 0.10f),
-                                                            1f to Color.Black.copy(alpha = 0.82f)
-                                                        )
-                                                    )
-                                            )
-                                            Column(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomStart)
-                                                    .padding(14.dp)
-                                            ) {
-                                                Text(
-                                                    text = card.title,
-                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = Color.White,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (card.subtitle.isNotBlank()) {
-                                                    Text(
-                                                        text = card.subtitle,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = Color.White.copy(alpha = 0.68f),
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
+                                    rows[r].forEach { tile ->
+                                        BrowseTile(
+                                            spec = tile,
+                                            onClick = {
+                                                dismissInput()
+                                                onSubmitSearch(tile.query)
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
                                     }
+                                    if (rows[r].size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
@@ -1136,46 +865,63 @@ fun SearchScreen(
     }
 }
 
-/** Browse tile: colour block, title top-left, tilted cover art bleeding off the bottom-right corner. */
+/** The artist pictured on each category tile. A tile without a match stays a plain colour block. */
+private val TILE_ARTISTS = mapOf(
+    "Hits" to "Taylor Swift", "Hip-Hop" to "Drake", "Pop" to "Dua Lipa", "Electronic" to "Calvin Harris",
+    "Home of I-Pop" to "Arijit Singh", "Made For You" to "The Weeknd", "Upcoming releases" to "Billie Eilish",
+    "New Releases" to "Sabrina Carpenter", "Rock" to "Imagine Dragons", "R&B" to "SZA", "Indie" to "Arctic Monkeys",
+    "K-Pop" to "BTS", "Chill" to "Lana Del Rey", "Workout" to "Eminem", "Focus" to "Hans Zimmer",
+    "Party" to "David Guetta", "Sad" to "Adele", "Romance" to "Ed Sheeran", "Sleep" to "Ludovico Einaudi",
+    "Road Trip" to "Coldplay", "Feel Good" to "Bruno Mars", "Late Night" to "Joji", "Throwback" to "Britney Spears",
+    "Rainy Day" to "Atif Aslam"
+)
+
+/** Category tile: the artist's photo tinted in the tile colour, title bottom-left. */
 @Composable
-private fun BrowseTile(
-    spec: GenreTileSpec,
-    coverUrl: String?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+private fun BrowseTile(spec: GenreTileSpec, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val photo by androidx.compose.runtime.produceState<String?>(null, spec.name) {
+        value = TILE_ARTISTS[spec.name]?.let { com.example.data.music.ArtistImages.find(context, it) }
+    }
     Box(
         modifier = modifier
-            .height(96.dp)
-            .clip(MxShape.control)
-            .background(Brush.linearGradient(listOf(spec.color, lerp(spec.color, Color.Black, 0.35f))))
+            .aspectRatio(1.6f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(spec.color, androidx.compose.ui.graphics.lerp(spec.color, Color.Black, 0.38f))
+                )
+            )
             .pressScale(onClick = onClick)
     ) {
-        // tile colours are all chosen to carry white text, in every theme
+        photo?.let {
+            // The artist sits on the right and melts into the tile colour, so the title side stays clean.
+            AsyncImage(
+                model = com.example.audio.TrackMetadataFormatter.upscaleArtworkUrl(it, 480) ?: it,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.68f)
+                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            Brush.horizontalGradient(0f to Color.Transparent, 0.6f to Color.Black),
+                            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn
+                        )
+                    }
+            )
+        }
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.45f))))
         Text(
             text = spec.name,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             color = Color.White,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth(0.62f)
-                .padding(start = 14.dp, top = 14.dp)
-        )
-        AsyncImage(
-            model = coverUrl?.ifBlank { null },
-            placeholder = painterResource(spec.fallbackDrawable),
-            error = painterResource(spec.fallbackDrawable),
-            fallback = painterResource(spec.fallbackDrawable),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 14.dp, y = 12.dp)
-                .size(70.dp)
-                .graphicsLayer { rotationZ = 22f }
-                .clip(RoundedCornerShape(12.dp))
+            maxLines = 1,
+            modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).mxMarquee()
         )
     }
 }
@@ -1257,7 +1003,7 @@ private fun Material3TopResultCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = Mx.mist,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                 )
             }
             Spacer(modifier = Modifier.width(10.dp))
@@ -1375,21 +1121,13 @@ private fun SearchPillBar(
     onVoice: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val shape = MxShape.control
+    val shape = CircleShape
     val focused = isFocused && !hideCursor
     val borderColor by animateColorAsState(
         targetValue = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
         animationSpec = tween(200),
         label = "search_border"
     )
-    val goInteraction = remember { MutableInteractionSource() }
-    val goPressed by goInteraction.collectIsPressedAsState()
-    val goScale by animateFloatAsState(
-        targetValue = if (goPressed) 0.9f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "search_go_scale"
-    )
-
     // A quiet slab with a leading magnifier; the border lights up in the brand colour while typing.
     Row(
         modifier = modifier
@@ -1416,7 +1154,7 @@ private fun SearchPillBar(
                     text = placeholder,
                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
                     color = Mx.fog,
-                    maxLines = 1
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
             }
             BasicTextField(
@@ -1467,33 +1205,6 @@ private fun SearchPillBar(
         ) {
             IconButton(onClick = onVoice, modifier = Modifier.size(40.dp).testTag("search_mic_button")) {
                 Icon(Icons.Rounded.Mic, contentDescription = "Voice search", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-            }
-        }
-
-        // go button appears once there is something to search for
-        AnimatedVisibility(
-            visible = query.isNotBlank(),
-            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.7f),
-            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.7f)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .graphicsLayer {
-                        scaleX = goScale
-                        scaleY = goScale
-                    }
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-                    .clickable(interactionSource = goInteraction, indication = null, onClick = onSubmit),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = stringResource(R.string.nav_search),
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
             }
         }
     }

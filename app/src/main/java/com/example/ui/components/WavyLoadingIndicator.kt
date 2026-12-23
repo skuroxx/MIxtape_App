@@ -52,7 +52,7 @@ fun WavyLoadingIndicator(
     color: Color = MaterialTheme.colorScheme.primary,
     strokeWidth: Dp = 2.5.dp,
     alwaysWavy: Boolean = false,
-    contained: Boolean = false,
+    contained: Boolean = !alwaysWavy,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer
 ) {

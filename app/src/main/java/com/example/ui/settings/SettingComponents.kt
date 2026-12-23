@@ -1,15 +1,10 @@
 package com.example.ui.settings
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Slider
 import androidx.compose.ui.draw.alpha
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,15 +12,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -34,9 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -52,11 +43,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.runtime.collectAsState
 import com.example.R
 import com.example.ui.components.MxIconBadge
-import com.example.ui.components.GlassWeight
-import com.example.ui.components.glassCard
-import com.example.ui.components.glassControl
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.ColumnScope
@@ -127,6 +125,13 @@ fun SettingCategoryHeader(
     )
 }
 
+/**
+ * One setting. Flat (no box): icon tile, title, description, optional trailing control, a hairline underneath.
+ *  - Long press shows everything about it: [detail] (or the full description) and, when it is unavailable, why.
+ *  - [enabled] = false greys it out; tapping it explains what to switch off first ([disabledReason]).
+ *  - When search sends you here, the row flashes (see [SettingsFocus]).
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SettingRow(
     title: String,
@@ -135,36 +140,75 @@ fun SettingRow(
     onClick: (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    /** Longer explanation shown on long press. Falls back to [description]. */
+    detail: String? = null,
+    /** Shown when an unavailable row is tapped: what to turn off (or on) to use this one. */
+    disabledReason: String? = null,
+    showDivider: Boolean = true
 ) {
     val material3Ui = com.example.ui.theme.LocalMaterial3Ui.current
-    val rowShape = if (material3Ui) androidx.compose.foundation.shape.RoundedCornerShape(20.dp) else androidx.compose.foundation.shape.RoundedCornerShape(26.dp)
-    Surface(
-        color = Color.Transparent,
-        shape = rowShape,
-        modifier = modifier
-            .fillMaxWidth()
-            // Glass UI: same translucent card + song-tinted hairline as Home (see MxGlass.kt)
-            .glassCard(rowShape, GlassWeight.Regular)
-            .then(if (onClick != null && enabled) Modifier.pressScale(pressedScale = 0.98f, onClick = onClick) else Modifier)
-    ) {
+    val rowShape = RoundedCornerShape(if (material3Ui) 16.dp else 20.dp)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var showDetail by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    val bringIntoView = androidx.compose.runtime.remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    androidx.compose.runtime.DisposableEffect(title) {
+        SettingsFocus.composed.add(title)
+        SettingsFocus.requesters[title] = bringIntoView
+        onDispose { SettingsFocus.composed.remove(title); SettingsFocus.requesters.remove(title) }
+    }
+    val flashing = SettingsFocus.highlight.collectAsState().value == title
+    val flashColor by androidx.compose.animation.animateColorAsState(
+        if (flashing) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent,
+        androidx.compose.animation.core.tween(350),
+        label = "settingFlash"
+    )
+
+    val hasDetails = !detail.isNullOrBlank() || !description.isNullOrBlank() || (!enabled && !disabledReason.isNullOrBlank())
+    val tap: () -> Unit = when {
+        !enabled -> { { android.widget.Toast.makeText(context, disabledReason ?: "Not available right now", android.widget.Toast.LENGTH_SHORT).show() } }
+        onClick != null -> onClick
+        else -> { {} }
+    }
+
+    Column(modifier = modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView)) {
         Row(
             modifier = Modifier
+                .fillMaxWidth()
+                .clip(rowShape)
+                .background(flashColor)
+                .then(
+                    when {
+                        // tappable (or unavailable and explaining itself): press feedback + long press for details
+                        onClick != null || !enabled -> Modifier.pressScale(
+                            pressedScale = 0.985f,
+                            onLongClick = if (hasDetails) ({ showDetail = true }) else null,
+                            onClick = tap
+                        )
+                        // information only: no press effect, but long press still shows the details
+                        hasDetails -> Modifier.pointerInput(Unit) {
+                            detectTapGestures(onLongPress = { showDetail = true })
+                        }
+                        else -> Modifier
+                    }
+                )
                 .then(if (enabled) Modifier else Modifier.alpha(0.38f))   // greyed out while unavailable
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .heightIn(min = 64.dp)   // every row is at least as tall, so lists keep one rhythm whatever the text
+                .padding(horizontal = 8.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (leadingIcon != null) {
-                MxIconBadge(icon = leadingIcon, size = 40.dp)
+                MxIconBadge(icon = leadingIcon, size = 38.dp)
                 Spacer(modifier = Modifier.width(14.dp))
             }
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = Mx.ink,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (!description.isNullOrBlank()) {
@@ -184,6 +228,109 @@ fun SettingRow(
                 trailing()
             }
         }
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = if (leadingIcon != null) 60.dp else 8.dp, end = 8.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+            )
+        }
+    }
+
+    if (showDetail) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDetail = false },
+            title = { Text(title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val body = detail?.takeIf { it.isNotBlank() } ?: description
+                    if (!body.isNullOrBlank()) Text(body, style = MaterialTheme.typography.bodyMedium)
+                    if (!enabled && !disabledReason.isNullOrBlank()) {
+                        Text(
+                            "Unavailable right now: $disabledReason",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showDetail = false }) { Text("Close") }
+            }
+        )
+    }
+}
+
+/** Plays the toggle feedback: a haptic tick and the system click sound, both only while tactile haptics are on. */
+@Composable
+fun rememberToggleFeedback(): () -> Unit {
+    val tactile = com.example.ui.theme.LocalTactileHaptics.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    return {
+        if (tactile) {
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            view.playSoundEffect(android.view.SoundEffectConstants.CLICK)
+        }
+    }
+}
+
+/**
+ * A switch whose thumb stretches into a pill while it is pressed and springs to the other side on release.
+ * Purely visual + one gesture: the caller decides what a toggle does ([onToggle]).
+ */
+@Composable
+fun StretchSwitch(
+    checked: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val interaction = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val trackW = 52.dp
+    val trackH = 32.dp
+    val pad = 4.dp
+    val thumbH = 24.dp
+    val spring = androidx.compose.animation.core.spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.86f, stiffness = 520f)
+    val thumbW by androidx.compose.animation.core.animateDpAsState(if (pressed && enabled) 36.dp else 24.dp, spring, label = "thumbW")
+    val progress by androidx.compose.animation.core.animateFloatAsState(
+        if (checked) 1f else 0f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 420f),
+        label = "thumbX"
+    )
+    val track by androidx.compose.animation.animateColorAsState(
+        if (checked) MaterialTheme.colorScheme.primary else Mx.slabTop,
+        androidx.compose.animation.core.tween(180), label = "track"
+    )
+    val thumb by androidx.compose.animation.animateColorAsState(
+        if (checked) MaterialTheme.colorScheme.onPrimary else Mx.mist,
+        androidx.compose.animation.core.tween(180), label = "thumb"
+    )
+    val x = pad + (trackW - pad * 2 - thumbW) * progress
+    Box(
+        modifier = modifier
+            .size(trackW, trackH)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(track)
+            .then(if (enabled) Modifier.alpha(1f) else Modifier.alpha(0.6f))
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                role = androidx.compose.ui.semantics.Role.Switch,
+                onValueChange = { onToggle() }
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset(x = x)
+                .size(thumbW, thumbH)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(thumb)
+        )
     }
 }
 
@@ -195,108 +342,29 @@ fun SettingSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     leadingIcon: ImageVector? = null,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    detail: String? = null,
+    disabledReason: String? = null
 ) {
+    val feedback = rememberToggleFeedback()
+    val toggle = { feedback(); onCheckedChange(!checked) }
     SettingRow(
         title = title,
         description = description,
         leadingIcon = leadingIcon,
         enabled = enabled,
-        onClick = { onCheckedChange(!checked) },
-        trailing = {
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                enabled = enabled,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                    checkedTrackColor = MaterialTheme.colorScheme.primary,
-                    uncheckedThumbColor = Mx.mist,
-                    uncheckedTrackColor = Mx.slabTop,
-                    uncheckedBorderColor = Color.Transparent
-                )
-            )
-        },
+        detail = detail,
+        disabledReason = disabledReason,
+        onClick = toggle,
+        trailing = { StretchSwitch(checked = checked, enabled = enabled, onToggle = toggle) },
         modifier = modifier
     )
 }
 
 /**
- * Dropdown panel for every select control: it slides down and unrolls (220 ms, ease-out) and rolls back up faster (160 ms).
- * Opens under the anchor (above it when there is no room), aligned to its end or start edge. Same slot API as DropdownMenu.
+ * A row that opens a dropdown of [options]; the current choice is shown on the right as the selector. The options open
+ * right under that value (see [PremiumDropdown]), not under the whole row, so the panel stays beside what was tapped.
  */
-@Composable
-fun SlideDropdownMenu(
-    expanded: Boolean,
-    onDismissRequest: () -> Unit,
-    modifier: Modifier = Modifier,
-    alignEnd: Boolean = true,
-    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
-) {
-    val visible = androidx.compose.runtime.remember { androidx.compose.animation.core.MutableTransitionState(false) }
-    visible.targetState = expanded
-    if (!visible.currentState && !visible.targetState) return
-    val position = androidx.compose.runtime.remember(alignEnd) {
-        object : androidx.compose.ui.window.PopupPositionProvider {
-            override fun calculatePosition(
-                anchorBounds: androidx.compose.ui.unit.IntRect,
-                windowSize: androidx.compose.ui.unit.IntSize,
-                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
-                popupContentSize: androidx.compose.ui.unit.IntSize
-            ): androidx.compose.ui.unit.IntOffset {
-                val x = (if (alignEnd) anchorBounds.right - popupContentSize.width else anchorBounds.left)
-                    .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
-                val below = anchorBounds.bottom
-                val y = if (below + popupContentSize.height <= windowSize.height) below
-                else (anchorBounds.top - popupContentSize.height).coerceAtLeast(0)
-                return androidx.compose.ui.unit.IntOffset(x, y)
-            }
-        }
-    }
-    androidx.compose.ui.window.Popup(
-        popupPositionProvider = position,
-        onDismissRequest = onDismissRequest,
-        properties = androidx.compose.ui.window.PopupProperties(focusable = true)
-    ) {
-        androidx.compose.animation.AnimatedVisibility(
-            visibleState = visible,
-            enter = androidx.compose.animation.expandVertically(
-                androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.LinearOutSlowInEasing),
-                expandFrom = Alignment.Top
-            ) + androidx.compose.animation.slideInVertically(
-                androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.LinearOutSlowInEasing)
-            ) { -it / 8 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150)),
-            exit = androidx.compose.animation.shrinkVertically(
-                androidx.compose.animation.core.tween(160, easing = androidx.compose.animation.core.FastOutLinearInEasing),
-                shrinkTowards = Alignment.Top
-            ) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
-        ) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                // theme-aware: a hard-coded near-black panel made the dark text invisible in light mode
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                ),
-                shadowElevation = 10.dp,
-                modifier = Modifier.padding(vertical = 4.dp).then(modifier)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
-                        .widthIn(min = 160.dp)
-                        .verticalScroll(androidx.compose.foundation.rememberScrollState())
-                        .padding(vertical = 6.dp),
-                    content = content
-                )
-            }
-        }
-    }
-}
-
-/** A row that opens a Material 3 dropdown menu of [options]; the current choice is shown on the right. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun <T> SettingDropdownRow(
     title: String,
@@ -310,23 +378,44 @@ fun <T> SettingDropdownRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     /** false = greyed out and not tappable (the setting is kept, it just cannot be used right now). */
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    detail: String? = null,
+    disabledReason: String? = null
 ) {
     var expanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    Box(modifier = modifier.fillMaxWidth()) {
-        SettingRow(
-            title = title,
-            description = description,
-            leadingIcon = leadingIcon,
-            enabled = enabled,
-            onClick = { expanded = true },
-            trailing = {
+    val currentLabel = optionLabel(selected)
+    SettingRow(
+        title = title,
+        description = description,
+        leadingIcon = leadingIcon,
+        enabled = enabled,
+        detail = detail,
+        disabledReason = disabledReason,
+        // one panel at a time: a second tap while it is open (or closing) does nothing
+        onClick = { if (!expanded) expanded = true },
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                role = androidx.compose.ui.semantics.Role.DropdownList
+                stateDescription = currentLabel
+            },
+        trailing = {
+            PremiumDropdown(
+                expanded = expanded && enabled,
+                onDismissRequest = { expanded = false },
+                options = options,
+                selected = selected,
+                optionLabel = optionLabel,
+                optionSubtitle = optionSubtitle,
+                optionLeading = optionLeading,
+                onSelect = onSelect
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = optionLabel(selected),
+                        text = currentLabel,
                         style = MaterialTheme.typography.labelLarge,
                         color = Mx.accentText,
-                        maxLines = 1
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     Icon(
                         imageVector = Icons.Filled.ArrowDropDown,
@@ -335,44 +424,15 @@ fun <T> SettingDropdownRow(
                     )
                 }
             }
-        )
-        SlideDropdownMenu(
-            expanded = expanded && enabled,
-            onDismissRequest = { expanded = false }
-        ) {
-            options.forEach { option ->
-                val isSelected = option == selected
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(
-                                optionLabel(option),
-                                color = Mx.ink,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                            )
-                            optionSubtitle(option)?.let {
-                                Text(it, style = MaterialTheme.typography.bodySmall, color = Mx.mist)
-                            }
-                        }
-                    },
-                    leadingIcon = optionLeading?.let { lead -> { lead(option) } },
-                    trailingIcon = if (isSelected) {
-                        { Icon(Icons.Filled.Check, null, tint = Mx.accentText) }
-                    } else null,
-                    onClick = {
-                        expanded = false
-                        onSelect(option)
-                    }
-                )
-            }
         }
-    }
+    )
 }
 
 /**
  * A Material 3 slider setting. The value is kept locally while dragging and only saved when the finger lifts,
  * so a drag does not rewrite the settings store on every frame.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SettingSliderRow(
     title: String,
@@ -385,31 +445,55 @@ fun SettingSliderRow(
     onValueChangeFinished: (Float) -> Unit,
     modifier: Modifier = Modifier,
     /** false = greyed out and not draggable (the saved value is kept). */
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    /** Shown when the greyed-out slider is tapped: what to turn off (or on) first. */
+    disabledReason: String? = null
 ) {
     var live by androidx.compose.runtime.remember(value) { androidx.compose.runtime.mutableFloatStateOf(value) }
-    Surface(
-        color = Color.Transparent,
-        shape = RoundedCornerShape(26.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .glassCard(RoundedCornerShape(26.dp), GlassWeight.Regular)
-            .then(if (enabled) Modifier else Modifier.alpha(0.38f))
-    ) {
-        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val bringIntoView = androidx.compose.runtime.remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    androidx.compose.runtime.DisposableEffect(title) {
+        SettingsFocus.composed.add(title)
+        SettingsFocus.requesters[title] = bringIntoView
+        onDispose { SettingsFocus.composed.remove(title); SettingsFocus.requesters.remove(title) }
+    }
+    val flashing = SettingsFocus.highlight.collectAsState().value == title
+    val flashColor by androidx.compose.animation.animateColorAsState(
+        if (flashing) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent,
+        androidx.compose.animation.core.tween(350), label = "sliderFlash"
+    )
+    var showDetail by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    Column(modifier = modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(flashColor)
+                .pressScale(
+                    pressedScale = 0.99f,
+                    onLongClick = { showDetail = true },
+                    onClick = {
+                        if (!enabled) android.widget.Toast.makeText(
+                            context, disabledReason ?: "Not available right now", android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                )
+                .then(if (enabled) Modifier else Modifier.alpha(0.38f))
+                .padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (leadingIcon != null) {
-                    MxIconBadge(icon = leadingIcon, size = 40.dp)
+                    MxIconBadge(icon = leadingIcon, size = 38.dp)
                     Spacer(Modifier.width(14.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = Mx.ink
                     )
                     if (!description.isNullOrBlank()) {
-                        Text(description, style = MaterialTheme.typography.bodySmall, color = Mx.mist)
+                        Text(description, style = MaterialTheme.typography.bodySmall, color = Mx.mist, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Text(
@@ -427,9 +511,32 @@ fun SettingSliderRow(
                 enabled = enabled
             )
         }
+        HorizontalDivider(
+            modifier = Modifier.padding(start = if (leadingIcon != null) 60.dp else 8.dp, end = 8.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+        )
+    }
+    if (showDetail) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDetail = false },
+            title = { Text(title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!description.isNullOrBlank()) Text(description, style = MaterialTheme.typography.bodyMedium)
+                    if (!enabled && !disabledReason.isNullOrBlank()) {
+                        Text(
+                            "Unavailable right now: $disabledReason",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { showDetail = false }) { Text("Close") } }
+        )
     }
 }
-
 
 /**
  * One glass card that holds several rows separated by hairlines, like the grouped Settings cards in the reference
@@ -440,11 +547,12 @@ fun SettingGlassGroup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(30.dp)
+    // A matte tonal slab with 20 dp corners: grouping comes from lightness, not from glass or borders.
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .glassCard(shape, GlassWeight.Regular),
+            .clip(MxShape.slab)
+            .background(Mx.slab),
         content = content
     )
 }

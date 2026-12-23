@@ -52,6 +52,7 @@ class MixtapeApplication : Application(), ImageLoaderFactory {
                     "intent=${saved?.resumeIntent} ageMs=${saved?.let { System.currentTimeMillis() - it.savedAtEpochMs }}"
             )
         }
+        runCatching { com.example.player.SmartCache.start(this) }
         StartupTrail.mark("app.onCreate.end")
     }
 

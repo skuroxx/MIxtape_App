@@ -118,7 +118,8 @@ fun AudioPipelineDialog(
                 trackEncoding = PlaybackDiagnostics.audioTrackEncoding,
                 trackRateHz = PlaybackDiagnostics.audioTrackSampleRate,
                 routeLabel = route.kind.label,
-                deviceName = route.activeDeviceName
+                deviceName = route.activeDeviceName,
+                atmosLabel = com.example.player.atmos.AtmosPlaybackEngine.pipelineLabel()
             )
         )
     }

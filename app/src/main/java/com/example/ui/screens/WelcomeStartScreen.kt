@@ -249,7 +249,7 @@ private fun SwipeToStartSlider(
                                     initialValue = offsetX,
                                     targetValue = 0f,
                                     animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
                                         stiffness = Spring.StiffnessMedium
                                     )
                                 ) { value, _ -> offsetX = value }

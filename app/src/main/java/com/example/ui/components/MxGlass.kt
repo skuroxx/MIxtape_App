@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -244,8 +243,9 @@ private fun frostedStyle(glassShape: RoundedCornerShape, tintColor: Color, blurD
 fun Modifier.hazeFrosted(
     hazeState: HazeState,
     shape: Shape,
-    blurDp: Int = 22,
-    shadow: Boolean = false
+    blurDp: Int = 28,
+    shadow: Boolean = false,
+    clear: Boolean = false
 ): Modifier = composed {
     val solid = LocalSolidMaterial.current
     val caps = rememberDeviceCapabilities()
@@ -255,6 +255,10 @@ fun Modifier.hazeFrosted(
     val glassTint = if (dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.26f)
     // Fallback fill (weak devices / solid mode only). Kept close to what the blurred glass looks like so nothing pops.
     val smoke = if (dark) Color(0xFF1B1A1D).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.70f)
+    // Scrim between the blurred content and the glass sheen: keeps text and covers behind the mini player and dock
+    // from colliding with the labels drawn on top of them. Only drawn where the real blur is (the smoke fill has its own).
+    val scrim = if (dark) Color(0xFF0B0A0D).copy(alpha = if (clear) 0.10f else 0.42f)
+        else Color.White.copy(alpha = if (clear) 0.10f else 0.34f)
     val style = remember(shape, glassTint, blurDp) { frostedStyle(shape as? RoundedCornerShape ?: RoundedCornerShape(24.dp), glassTint, blurDp) }
     // v70: the blur is no longer frozen during flings. Swapping it for a flat translucent fill while scrolling and
     // back to blur afterwards was the visible "clear while scrolling, then hazy" jump on the dock + mini player.
@@ -276,7 +280,7 @@ fun Modifier.hazeFrosted(
         .clip(shape)
         .then(
             if (canBlur) {
-                Modifier.hazeGlass(input = HazeInput.Sources(state = hazeState), style = style)
+                Modifier.hazeGlass(input = HazeInput.Sources(state = hazeState), style = style).background(scrim)
             } else {
                 Modifier.background(smoke)
             }
@@ -332,7 +336,7 @@ class RubberBandState internal constructor(private val edges: RubberEdges) {
                 initialValue = offset,
                 targetValue = 0f,
                 initialVelocity = velocity,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow)
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow)
             ) { value, _ -> offset = value }
         }
     }
@@ -460,15 +464,15 @@ fun Modifier.scrollReveal(listState: LazyListState, key: Any, enter: Boolean = t
         }
         val eased = p * p * (3f - 2f * p)
         val easedQ = q * q * (3f - 2f * q)
-        val s = (0.94f + 0.06f * eased) * (0.96f + 0.04f * easedQ)
-        alpha = (0.15f + 0.85f * eased).coerceIn(0f, 1f) * (0.35f + 0.65f * easedQ).coerceIn(0f, 1f)
+        val s = (0.98f + 0.02f * eased) * (0.99f + 0.01f * easedQ)
+        alpha = (0.55f + 0.45f * eased).coerceIn(0f, 1f) * (0.7f + 0.3f * easedQ).coerceIn(0f, 1f)
         scaleX = s
         scaleY = s
-        translationY = (1f - eased) * 22.dp.toPx()
+        translationY = (1f - eased) * 12.dp.toPx()
     }
 
 /** Parallax + fade for the first list item (the greeting): drifts up slower than the list and fades as it leaves. */
-fun Modifier.scrollParallaxHeader(listState: LazyListState, factor: Float = 0.38f): Modifier =
+fun Modifier.scrollParallaxHeader(listState: LazyListState, factor: Float = 0.82f): Modifier =
     this.graphicsLayer {
         if (listState.firstVisibleItemIndex > 0) {
             alpha = 0f
@@ -477,7 +481,7 @@ fun Modifier.scrollParallaxHeader(listState: LazyListState, factor: Float = 0.38
         val off = listState.firstVisibleItemScrollOffset.toFloat()
         // the list already moved the item up by `off`; push it back down by (1 - factor) of that
         translationY = off * (1f - factor)
-        alpha = (1f - off / (size.height * 0.9f).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        alpha = (1f - off / (size.height * 0.5f).coerceAtLeast(1f)).coerceIn(0f, 1f)
         val s = (1f - (off / (size.height * 6f).coerceAtLeast(1f))).coerceIn(0.92f, 1f)
         scaleX = s
         scaleY = s

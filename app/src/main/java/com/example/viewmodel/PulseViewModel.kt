@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -81,6 +82,12 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
     private val _statsPeriod = MutableStateFlow(com.example.data.stats.StatsPeriod.ALL)
     val statsPeriod: StateFlow<com.example.data.stats.StatsPeriod> = _statsPeriod.asStateFlow()
     fun setStatsPeriod(period: com.example.data.stats.StatsPeriod) { _statsPeriod.value = period }
+
+    /** Playlists that fill themselves from play history and likes. */
+    val smartPlaylists: StateFlow<List<com.example.data.playlist.SavedPlaylist>> =
+        kotlinx.coroutines.flow.combine(playedTracks, repository.observeLikedEntities()) { played, liked ->
+            com.example.data.playlist.SmartPlaylists.build(played, liked, System.currentTimeMillis())
+        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** What the Stats screen shows: lifetime play counts for All time, otherwise the listens inside the period. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -231,6 +238,7 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
     private var loadMoreHomeJob: Job? = null
     private var suggestionJob: Job? = null
     private var searchJob: Job? = null
+    private val searchCache by lazy { com.example.data.search.SearchResultCache(java.io.File(application.cacheDir, "search_results.json")) }
     private var lyricsSearchJob: Job? = null
     private var lyricsHitPlayJob: Job? = null
     private var moodJob: Job? = null
@@ -354,6 +362,10 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 lyricsSourceInitialised = true
                 playerController.autoplayEnabled = settings.autoplaySimilarSongs
+                com.example.ui.components.AutoplaySwitch.enabled = settings.autoplaySimilarSongs
+                com.example.ui.components.AutoplaySwitch.toggle = {
+                    updateSettings { it.copy(autoplaySimilarSongs = !it.autoplaySimilarSongs) }
+                }
                 playerController.backgroundPlaybackEnabled = settings.backgroundPlayback
                 // No longer user settings: always on (the old stored values are ignored).
                 playerController.autoRetryOnNetwork = true
@@ -455,6 +467,14 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                         skipIntrosOutros = settings.skipIntrosOutros
                     )
                 }
+                if (prev == null || prev.offlineMode != settings.offlineMode) {
+                    com.example.net.OfflineMode.set(settings.offlineMode)
+                    com.example.net.NetworkResilience.onNetworkChanged()   // drop pooled sockets so nothing lingers
+                    playerController.onOfflineModeChanged(settings.offlineMode)
+                }
+                if (prev == null || prev.prefetchOnMobileData != settings.prefetchOnMobileData) {
+                    playerController.prefetchDataPolicy = com.example.player.PrefetchDataPolicy.fromLabel(settings.prefetchOnMobileData)
+                }
                 if (prev == null || prev.sleepTimerMinutes != settings.sleepTimerMinutes) {
                     if (settings.sleepTimerMinutes != 0) {
                         playerController.setSleepTimer(settings.sleepTimerMinutes) {
@@ -485,6 +505,20 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
 
     fun downloadTrack(track: TrackItem) {
         val app = getApplication<Application>()
+        val metered = runCatching {
+            (app.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+        }.getOrDefault(false)
+        com.example.download.DownloadPolicy.blockReason(
+            offlineMode = userSettings.value.offlineMode,
+            wifiOnly = userSettings.value.downloadWifiOnly,
+            onMeteredNetwork = metered
+        )?.let { reason ->
+            _snackbarMessage.value = app.getString(
+                if (reason == com.example.download.DownloadPolicy.BlockReason.OFFLINE_MODE) com.example.R.string.snackbar_offline_mode_on
+                else com.example.R.string.snackbar_download_wifi_only
+            )
+            return
+        }
         viewModelScope.launch {
             _snackbarMessage.value = "Downloading \u201c${track.title}\u201d\u2026"
             com.example.download.TrackDownloads.download(app, repository, track)
@@ -510,6 +544,7 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
             preampDb = settings.soundPreampDb,
             pureDirect = settings.soundPureDirect,
             preferUsbDac = settings.soundPreferUsbDac,
+            preferredOutputKey = settings.preferredOutputKey,
             bitPerfect = settings.bitPerfectDac,
             skipSilence = settings.skipSilence,
             originalQuality = settings.soundOriginalQuality,
@@ -800,7 +835,9 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
         _searchSuggestions.value = emptyList()
         _liveSongResults.value = emptyList()
         searchJob?.cancel()
-        _searchState.value = UiState.Loading
+        // A search made before shows at once while the fresh answer loads; otherwise the skeleton.
+        val cachedAnswer = runCatching { searchCache.get(clean, category.name) }.getOrNull()
+        _searchState.value = if (cachedAnswer != null) UiState.Success(cachedAnswer.bundle) else UiState.Loading
         searchJob = viewModelScope.launch {
             repository.saveSearchQuery(clean)
             searchForCategory(clean, category)
@@ -810,21 +847,28 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                     val albums = items.filter { it.type == com.example.data.model.BrowseItemType.ALBUM }.map { it.toBrowseCard() }
                     val artists = items.filter { it.type == com.example.data.model.BrowseItemType.ARTIST }.map { it.toBrowseCard() }
                     val playlists = items.filter { it.type == com.example.data.model.BrowseItemType.PLAYLIST }.map { it.toBrowseCard() }
-                    _searchState.value = UiState.Success(
-                        SearchResultsBundle(
-                            songs = songs,
-                            albums = albums,
-                            artists = artists,
-                            playlists = playlists
-                        )
+                    val fresh = SearchResultsBundle(
+                        songs = songs,
+                        albums = albums,
+                        artists = artists,
+                        playlists = playlists
                     )
+                    _searchState.value = UiState.Success(fresh)
+                    withContext(Dispatchers.IO) { runCatching { searchCache.put(clean, category.name, fresh) } }
                 }
                 .onFailure { error ->
                     if (error is CancellationException || !isActive) return@onFailure
                     SafeLog.w("PulseViewModel", "Search failed", error)
-                    _searchState.value = UiState.Error(
-                        "Search couldn't complete. Check your connection and try again."
-                    )
+                    val offline = com.example.net.OfflineMode.enabled || error is java.io.IOException
+                    if (cachedAnswer != null) {
+                        // keep the saved answer on screen and say why it may be out of date
+                        showSnackbar(if (offline) "Offline: showing your saved results" else "Couldn't refresh: showing your saved results")
+                    } else {
+                        _searchState.value = UiState.Error(
+                            if (offline) "You're offline. Connect to the internet to search, or turn off Offline mode."
+                            else "Search couldn't complete. Try again in a moment."
+                        )
+                    }
                 }
         }
     }
@@ -909,7 +953,8 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
     /** Playlists saved on this device can be edited, except the auto-built "On this device" one. */
     fun isEditablePlaylist(browseId: String): Boolean =
         browseId.startsWith(LOCAL_PLAYLIST_PREFIX) &&
-            browseId.removePrefix(LOCAL_PLAYLIST_PREFIX) != com.example.data.local.LocalMusic.PLAYLIST_ID
+            browseId.removePrefix(LOCAL_PLAYLIST_PREFIX) != com.example.data.local.LocalMusic.PLAYLIST_ID &&
+            !browseId.removePrefix(LOCAL_PLAYLIST_PREFIX).startsWith(com.example.data.playlist.SmartPlaylists.ID_PREFIX)
 
     fun removeFromSavedPlaylist(browseId: String, track: TrackItem) {
         if (!isEditablePlaylist(browseId)) return
@@ -932,7 +977,8 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
             _detailState.value = UiState.Loading
             if (browseId.startsWith(LOCAL_PLAYLIST_PREFIX)) {
                 // A playlist the user imported and saved on this device
-                val saved = playlistStore.get(browseId.removePrefix(LOCAL_PLAYLIST_PREFIX))
+                val localId = browseId.removePrefix(LOCAL_PLAYLIST_PREFIX)
+                val saved = smartPlaylists.value.firstOrNull { it.id == localId } ?: playlistStore.get(localId)
                 _detailState.value = if (saved == null) {
                     UiState.Error("This playlist is no longer saved.")
                 } else {
@@ -1118,45 +1164,68 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Plays a radio station tailored to the user's top artist & listening seeds (no title-matching search queries). */
+    private val artistPhotos = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val artistPhotoGate = kotlinx.coroutines.sync.Semaphore(4)
+
+    /** The artist's own picture for the Library grid. Exact name match only, so a wrong face is never shown. */
+    suspend fun artistPhoto(name: String): String? {
+        artistPhotos[name]?.let { return it.ifEmpty { null } }
+        artistPhotoGate.acquire()
+        try {
+            // a failed request (offline) is not remembered, so it is tried again next time
+            val results = repository.searchArtists(name).getOrNull() ?: return null
+            val url = results.firstOrNull {
+                it.type == com.example.data.model.BrowseItemType.ARTIST && it.title.equals(name, ignoreCase = true)
+            }?.thumbnail.orEmpty()
+            val large = if (url.isEmpty()) "" else com.example.audio.TrackMetadataFormatter.upscaleArtworkUrl(url, 480) ?: url
+            artistPhotos[name] = large
+            return large.ifEmpty { null }
+        } finally {
+            artistPhotoGate.release()
+        }
+    }
+
+    private var personalRadioJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * The Home radio button: one station built from the listener's own history (favourite artists and recent / liked
+     * seeds) and, when a song is on, from that song too. The current song keeps playing and Up Next is replaced;
+     * with nothing on, the station starts at once. (It used to append to the end of the queue, so nothing seemed
+     * to happen.)
+     */
     fun startTopGenreRadio() {
-        viewModelScope.launch {
-            val now = playbackState.value.currentTrack
-            if (now != null) {
-                // tuned to the artist and genre playing right now
-                val artistName = firstArtistOf(now.artist)
-                showSnackbar("Tuning $artistName radio...")
-                val mix = (repository.fetchArtistMix(artistName, 20, context = now, exclude = queuedIds()) +
-                    repository.fetchSimilarTracks(now, limit = 20, exclude = queuedIds())).distinctBy { it.videoId }
-                if (mix.isNotEmpty()) {
-                    queueRadio(mix, label = artistName)
-                    return@launch
-                }
-                SafeLog.w("PulseViewModel", "Genre radio: nothing for $artistName, falling back to taste")
-            }
+        if (personalRadioJob?.isActive == true) return
+        personalRadioJob = viewModelScope.launch {
+            showSnackbar("Building your radio...")
             val taste = repository.loadTaste()
-            val topArtist = taste.topArtists.firstOrNull()
-            val topSeed = taste.seedTracks.firstOrNull()
-            if (topArtist != null) {
-                showSnackbar("Tuning $topArtist radio...")
-                val artistMix = repository.fetchArtistMix(topArtist, limit = 30)
-                val seedRadio = topSeed?.let { repository.fetchSimilarTracks(it, limit = 25) }.orEmpty()
-                val combined = (artistMix + seedRadio).distinctBy { it.videoId }
-                if (combined.isNotEmpty()) {
-                    playQueue(combined, startIndex = 0, shuffle = false)
-                    return@launch
+            val now = playbackState.value.currentTrack
+            val seed = now ?: taste.seedTracks.randomOrNull()
+            val similar = seed?.let { repository.fetchSimilarTracks(it, limit = 25) }.orEmpty()
+            // two of the five favourites, picked at random, so the station is not identical every time
+            val favourites = taste.topArtists.take(5).shuffled().take(2)
+                .flatMap { repository.fetchArtistMix(it, limit = 12) }
+                .shuffled()
+            // two songs close to the seed, then one from a favourite
+            val near = similar.iterator()
+            val fav = favourites.iterator()
+            val station = buildList {
+                while (near.hasNext() || fav.hasNext()) {
+                    repeat(2) { if (near.hasNext()) add(near.next()) }
+                    if (fav.hasNext()) add(fav.next())
                 }
-            } else if (topSeed != null) {
-                startSongRadio(topSeed)
+            }.distinctBy { it.videoId }.filter { it.videoId != now?.videoId }.take(35)
+
+            if (station.isEmpty()) {
+                if (now == null) shuffleHomeSongs() else showSnackbar("Couldn't build your radio right now")
                 return@launch
             }
-            // Fallback when no listening history exists yet
-            val current = playbackState.value.currentTrack
-            if (current != null) {
-                startSongRadio(current)
+            if (playbackState.value.currentTrack == null) {
+                playQueue(station, sourceLabel = "Your radio")
             } else {
-                showSnackbar("Starting mix radio...")
-                shuffleHomeSongs()
+                playerController.replaceUpcoming(station)
+                val after = playbackState.value
+                queueRepository.setQueue(after.queue.map { it.toQueueItem() }, after.currentIndex.coerceAtLeast(0))
+                showSnackbar("Your radio is up next")
             }
         }
     }
@@ -1202,11 +1271,32 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
         showSnackbar("Added \"${track.title}\" to the end of the queue")
     }
 
+    /** A song just swiped out of the queue, kept briefly so the snackbar can offer Undo. */
+    data class QueueUndo(val index: Int, val track: TrackItem)
+    private val _queueUndo = MutableStateFlow<QueueUndo?>(null)
+    val queueUndo: StateFlow<QueueUndo?> = _queueUndo.asStateFlow()
+    fun consumeQueueUndo() { _queueUndo.value = null }
+
     fun removeFromQueue(index: Int) {
+        val state = playerController.playbackState.value
+        val removed = state.queue.getOrNull(index)?.takeIf { index != state.currentIndex }
         viewModelScope.launch {
             queueRepository.removeAt(index)
         }
         playerController.removeFromQueue(index)
+        if (removed != null) _queueUndo.value = QueueUndo(index, removed)
+    }
+
+    /** Puts a removed song back where it was, using the same two operations as "Add to queue" then drag-to-reorder. */
+    fun undoQueueRemoval(undo: QueueUndo) {
+        if (!playerController.addToQueue(undo.track)) return
+        val last = playerController.playbackState.value.queue.lastIndex
+        val target = undo.index.coerceIn(0, last)
+        if (target != last) playerController.moveInQueue(last, target)
+        viewModelScope.launch {
+            queueRepository.addToEnd(undo.track.toQueueItem())
+            if (target != last) queueRepository.move(last, target)
+        }
     }
 
     fun clearUpNext() {
@@ -1237,6 +1327,7 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
             val ok = com.example.likes.LikeTrack.toggle(getApplication(), track) {
                 showSnackbar("Couldn't queue the like for YouTube")
             }
+            if (!wasLiked) com.example.player.SmartCache.finish(getApplication(), track.videoId)
             // give the database flow a moment to emit the new state, then drop the override
             delay(400)
             likeOverrides.update { it - track.videoId }
@@ -1262,16 +1353,32 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Links being imported right now, so a second tap on Import does not start a second copy of the same work. */
+    private val importsInFlight = mutableSetOf<String>()
+
     fun importPlaylist(url: String, onComplete: ((Result<com.example.data.playlist.ImportedPlaylistResult>) -> Unit)? = null) {
+        val key = url.trim().lowercase()
+        if (!importsInFlight.add(key)) {
+            showSnackbar("Already importing this playlist")
+            return
+        }
         viewModelScope.launch {
-            val result = playlistImportService.importPlaylist(url)
+            val result = try {
+                playlistImportService.importPlaylist(url)
+            } finally {
+                importsInFlight.remove(key)
+            }
             result.onSuccess { imported ->
                 if (imported.tracks.isEmpty()) {
                     showSnackbar("That playlist has no playable songs")
                 } else {
-                    // Save it so it shows up in Library > Playlists (before, it was only played once and lost)
-                    playlistStore.save(imported)
-                    showSnackbar("Saved \"${imported.title}\" (${imported.tracks.size} songs) to Library > Playlists")
+                    // Save it so it shows up in Library > Playlists. The same playlist imported again is updated, not copied.
+                    val outcome = playlistStore.saveImport(imported)
+                    val count = outcome.playlist.tracks.size
+                    showSnackbar(
+                        if (outcome.refreshed) "Updated \"${imported.title}\" ($count songs) in Library > Playlists"
+                        else "Saved \"${imported.title}\" ($count songs) to Library > Playlists"
+                    )
                 }
             }.onFailure { error ->
                 if (error is CancellationException) return@onFailure

@@ -694,8 +694,11 @@ class InnerTubeMusicApi(context: Context) {
      * Resolves a playable video stream URL (HLS or MP4, up to 720p) and registers its playback HTTP headers
      * in [StreamHeaderRegistry] without altering the audio-first extraction path.
      */
-    suspend fun resolveVideoStreamUrl(videoId: String): Pair<String, Map<String, String>>? =
+    suspend fun resolveVideoStreamUrl(videoId: String, maxHeight: Int = 720): Pair<String, Map<String, String>>? =
         withContext(Dispatchers.IO) {
+            // A single progressive file has one fixed size, so the quality the person picked can only be honoured by
+            // choosing a stream of that height. HLS is adaptive (the player caps / pins it), so it is taken as is.
+            var progressiveFallback: Pair<String, Map<String, String>>? = null
             // 1. Try InnerTubeX extractor with wantVideo = true
             val extracted = try {
                 ensureVisitorData()
@@ -716,7 +719,8 @@ class InnerTubeMusicApi(context: Context) {
             ) {
                 val headers = mergePlaybackHeaders(extracted.headers, extracted.clientName)
                 StreamHeaderRegistry.register(extracted.audioUrl, headers, setAsActive = false)
-                return@withContext extracted.audioUrl to headers
+                if (extracted.audioUrl.contains(".m3u8", ignoreCase = true)) return@withContext extracted.audioUrl to headers
+                progressiveFallback = extracted.audioUrl to headers   // fixed size: only used if no stream of the chosen height exists
             }
 
             // 2. Fallback: query tokenless clients directly for HLS or MP4 video formats (360p-720p)
@@ -745,38 +749,74 @@ class InnerTubeMusicApi(context: Context) {
                     return@withContext hlsUrl to headers
                 }
 
-                val bestUrl = (pickBestVideoUrlFromJson(streamingData.optJSONArray("formats"))
-                    ?: pickBestVideoUrlFromJson(streamingData.optJSONArray("adaptiveFormats")))
-                    ?.let { if (sessionPot != null) PotUrl.withPot(it, sessionPot) else it }
+                val bestUrl = pickBestVideoUrlFromJson(
+                    streamingData.optJSONArray("formats"),
+                    streamingData.optJSONArray("adaptiveFormats"),
+                    maxHeight
+                )?.let { if (sessionPot != null) PotUrl.withPot(it, sessionPot) else it }
                 if (bestUrl != null) {
                     StreamHeaderRegistry.register(bestUrl, headers, setAsActive = false)
                     return@withContext bestUrl to headers
                 }
             }
-            null
+            progressiveFallback
         }
 
-    private fun pickBestVideoUrlFromJson(array: org.json.JSONArray?): String? {
-        if (array == null || array.length() == 0) return null
-        data class Candidate(val url: String, val height: Int, val isMp4: Boolean)
+    /**
+     * The stream whose height is the largest one not above [maxHeight] (so "480p" really gives 480p, not whatever the
+     * first muxed file happens to be). H.264 beats other codecs at the same height because every phone decodes it in
+     * hardware; muxed and video-only streams are both fine, the player never plays this file's audio. If nothing is
+     * that small, the smallest stream above [maxHeight] is used.
+     */
+    private fun pickBestVideoUrlFromJson(
+        formats: org.json.JSONArray?,
+        adaptive: org.json.JSONArray?,
+        maxHeight: Int
+    ): String? {
+        data class Candidate(val url: String, val height: Int, val isMp4: Boolean, val isAvc: Boolean)
         val candidates = ArrayList<Candidate>()
-        for (i in 0 until array.length()) {
-            val obj = array.optJSONObject(i) ?: continue
-            val url = obj.optString("url")
-            if (!url.startsWith("https://", ignoreCase = true)) continue
-            val mime = obj.optString("mimeType").lowercase()
-            if (!mime.startsWith("video/")) continue
-            val height = obj.optInt("height", 0)
-            if (height <= 0 || height > 1080) continue
-            candidates += Candidate(url = url, height = height, isMp4 = mime.contains("mp4"))
+        for (array in listOf(formats, adaptive)) {
+            if (array == null) continue
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val url = obj.optString("url")
+                if (!url.startsWith("https://", ignoreCase = true)) continue
+                val mime = obj.optString("mimeType").lowercase()
+                if (!mime.startsWith("video/")) continue
+                val height = obj.optInt("height", 0)
+                if (height <= 0 || height > 2160) continue
+                candidates += Candidate(url, height, mime.contains("mp4"), mime.contains("avc1"))
+            }
         }
-        return candidates
+        if (candidates.isEmpty()) return null
+        val within = candidates.filter { it.height <= maxHeight }
+        val smallestHeight = candidates.minOf { it.height }
+        val pool = if (within.isNotEmpty()) within else candidates.filter { it.height == smallestHeight }
+        return pool
             .sortedWith(
-                compareByDescending<Candidate> { it.isMp4 }
-                    .thenBy { kotlin.math.abs(it.height - 720) }
+                compareByDescending<Candidate> { it.height }
+                    .thenByDescending { it.isAvc }
+                    .thenByDescending { it.isMp4 }
             )
             .firstOrNull()
             ?.url
+    }
+
+    /** What the music video sync needs to measure how the video lines up with the song: a progressive audio stream. */
+    data class AlignmentAudio(val url: String, val headers: Map<String, String>, val bitrateBps: Int)
+
+    /**
+     * An audio-only stream of [videoId] that can be downloaded in ranges and decoded (no HLS, no SABR). Null when only
+     * unusable streams exist; the sync then simply stays at no offset.
+     */
+    suspend fun resolveAlignmentAudio(videoId: String): AlignmentAudio? = withContext(Dispatchers.IO) {
+        val extracted = extractOnce(videoId, AudioQuality.HIGH, emptySet(), quiet = true) ?: return@withContext null
+        val url = extracted.audioUrl
+        if (!url.startsWith("https://", ignoreCase = true) || url.contains(".m3u8", ignoreCase = true)) return@withContext null
+        if (extracted.mimeType?.startsWith("audio/", ignoreCase = true) == false) return@withContext null
+        val headers = mergePlaybackHeaders(extracted.headers, extracted.clientName)
+        StreamHeaderRegistry.register(url, headers, setAsActive = false)
+        AlignmentAudio(url, headers, bitrateBps = 160_000)
     }
 
     /**

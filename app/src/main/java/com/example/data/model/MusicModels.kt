@@ -146,7 +146,9 @@ data class PlaybackState(
     val statusMessage: String? = null,
     val lyricsState: LyricsState = LyricsState.Idle,
     /** Songs of the current queue that already played (matters for shuffle, where "after" has no meaning). */
-    val playedQueueIds: Set<String> = emptySet()
+    val playedQueueIds: Set<String> = emptySet(),
+    /** Automatic retries are used up: the next retry should go to a different version of the song, not the same stream. */
+    val canTryAlternate: Boolean = false
 ) {
     /**
      * What a music app shows as the queue: the song playing now, then only what is still to come.

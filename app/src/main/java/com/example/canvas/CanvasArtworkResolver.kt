@@ -186,7 +186,7 @@ object MetadataNormalizer {
         s.split(Regex("""\s*(,|&|/|;|\sx\s|\sand\s|\sfeat\.?\s|\sft\.?\s)\s*""", RegexOption.IGNORE_CASE))
             .map(::artist).filter { it.isNotBlank() }
 
-    fun key(q: CanvasQuery) = "${artist(q.artist)}|${album(q.album)}|${title(q.title)}"
+    fun key(q: CanvasQuery) = "v2|${artist(q.artist)}|${album(q.album)}|${title(q.title)}"
 
     fun tokens(s: String): Set<String> = s.split(' ').filter { it.isNotEmpty() }.toSet()
 

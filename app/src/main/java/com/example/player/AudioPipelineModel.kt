@@ -44,13 +44,16 @@ internal data class AudioPipelineInput(
     val trackEncoding: Int = 0,
     val trackRateHz: Int = 0,
     val routeLabel: String = "",
-    val deviceName: String? = null
+    val deviceName: String? = null,
+    /** "Dolby Atmos \u2022 passthrough" while an Atmos stream plays (see AtmosPlaybackEngine.pipelineLabel), else null. */
+    val atmosLabel: String? = null
 )
 
 private val LOSSLESS_CODECS = setOf("FLAC", "ALAC", "WAV")
 private val KNOWN_CODECS = mapOf(
     "OPUS" to "Opus", "AAC" to "AAC", "MP3" to "MP3", "FLAC" to "FLAC",
-    "ALAC" to "ALAC", "WAV" to "WAV", "VORBIS" to "Vorbis", "OGG" to "Vorbis"
+    "ALAC" to "ALAC", "WAV" to "WAV", "VORBIS" to "Vorbis", "OGG" to "Vorbis",
+    "ATMOS" to "Dolby Atmos (E-AC-3 JOC)", "E-AC-3" to "E-AC-3"
 )
 
 /** Same numeric values as android.media.AudioFormat / androidx.media3 C.ENCODING_PCM_*. */
@@ -60,6 +63,9 @@ internal fun pipelineEncodingLabel(encoding: Int): String? = when (encoding) {
     4 -> "Float32"
     21 -> "PCM24"
     22 -> "PCM32"
+    // Dolby bitstreams sent straight to the output (same values as AudioFormat.ENCODING_E_AC3 / _E_AC3_JOC).
+    6 -> "E-AC-3 (passthrough)"
+    18 -> "E-AC-3 JOC (passthrough)"
     else -> null
 }
 
@@ -131,7 +137,9 @@ internal fun buildAudioPipeline(i: AudioPipelineInput): List<PipelineSection> {
 
     // The decoder's name is not recorded by the player yet, so it is shown as unknown rather than guessed.
     val decoder = PipelineSection(
-        PipelineSection.Kind.DECODER, "DECODER", listOf(PipelineRow("Decoder Name", PIPELINE_UNKNOWN))
+        PipelineSection.Kind.DECODER, "DECODER",
+        listOf(PipelineRow("Decoder Name", PIPELINE_UNKNOWN)) +
+            (i.atmosLabel?.let { listOf(PipelineRow("Dolby Atmos", it)) } ?: emptyList())
     )
 
     val ratesKnown = inRate > 0 && i.outputRateHz > 0

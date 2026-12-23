@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClearAll
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.GraphicEq
@@ -20,8 +19,6 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Timelapse
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,7 +28,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.audio.AudioQualityProfile
 import com.example.audio.eq.BypassModes
@@ -52,17 +48,20 @@ fun PlaybackSettingsScreen(
     val modes = BypassModes.active(settings.soundOriginalQuality, settings.bitPerfectDac, settings.soundPureDirect)
     val direct = modes.isNotEmpty()
     val offWhile = BypassModes.offWhile(modes)
+    val settingsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    SettingsFocusEffect(settingsListState)
     SettingSubscreenScaffold(
         title = "Audio & Playback",
         onBack = onBack
     ) { paddingValues ->
         LazyColumn(
+            state = settingsListState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             item {
                 SettingCategoryHeader(title = "Streaming quality")
@@ -83,7 +82,8 @@ fun PlaybackSettingsScreen(
                     optionLabel = { it.displayName },
                     optionSubtitle = { it.subtitle },
                     onSelect = onSelectAudioQuality,
-                    enabled = !settings.soundOriginalQuality
+                    enabled = !settings.soundOriginalQuality,
+                    disabledReason = "Turn off Original quality in Sound & EQ first."
                 )
             }
 
@@ -99,8 +99,8 @@ fun PlaybackSettingsScreen(
             item {
                 SettingRow(
                     title = "Original quality",
-                    description = if (settings.soundOriginalQuality) "On: stream quality, crossfade, loudness, volume and effects are bypassed. Change it in Sound & EQ."
-                    else "Off. The temporary bypass switch is in Sound & EQ.",
+                    description = if (settings.soundOriginalQuality) "On: stream quality, crossfade, loudness, volume and effects are bypassed. Tap to open the switch in Sound & EQ."
+                    else "Off. Tap to open the temporary bypass switch in Sound & EQ.",
                     leadingIcon = Icons.Default.HighQuality,
                     onClick = onOpenSoundEq,
                     trailing = {
@@ -109,6 +109,226 @@ fun PlaybackSettingsScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
+                    }
+                )
+            }
+
+            item { SettingCategoryHeader(title = "Dolby Atmos") }
+
+            item { AtmosSettingsSection(settings = settings, onUpdateSettings = onUpdateSettings) }
+
+            item { SettingCategoryHeader(title = "Audio mode") }
+
+            item {
+                // Bit-perfect implies Pure Direct: show it on and lock it, but never overwrite the saved choice
+                SettingSwitchRow(
+                    title = "Pure Direct",
+                    description = if (settings.bitPerfectDac) "On because Bit-perfect USB is on. Your own Pure Direct choice is kept."
+                    else "Bypass the equalizer, preamp, loudness normalisation, crossfade and in-app volume for an untouched signal",
+                    leadingIcon = Icons.Default.GraphicEq,
+                    enabled = !settings.bitPerfectDac,
+                    disabledReason = "Turn off Bit-perfect DAC first (it already includes Pure Direct).",
+                    checked = settings.soundPureDirect || settings.bitPerfectDac,
+                    onCheckedChange = { onUpdateSettings(settings.copy(soundPureDirect = it)) }
+                )
+            }
+
+            item {
+                val usb by com.example.player.SoundEngine.usbDac.collectAsState()
+                SettingSwitchRow(
+                    title = "USB DAC output",
+                    description = usb?.let { "Connected: $it. Audio is routed to it automatically." }
+                        ?: "Send audio to a USB DAC or USB headset whenever one is plugged in. None connected right now.",
+                    leadingIcon = Icons.Default.HighQuality,
+                    checked = settings.soundPreferUsbDac,
+                    onCheckedChange = { onUpdateSettings(settings.copy(soundPreferUsbDac = it)) }
+                )
+            }
+
+            item {
+                val usb by com.example.player.SoundEngine.usbDac.collectAsState()
+                val supported = android.os.Build.VERSION.SDK_INT >= 34
+                SettingSwitchRow(
+                    title = "Bit-perfect USB (Android 14+)",
+                    description = when {
+                        !supported -> "Needs Android 14 or newer. Your saved choice is kept."
+                        usb == null -> "Ask a USB DAC for bit-perfect mixing: no resampling, mixing or software volume. Takes effect when a USB DAC is connected. Implies Pure Direct."
+                        else -> "Ask $usb for bit-perfect mixing: no resampling, mixing or software volume. Implies Pure Direct."
+                    },
+                    leadingIcon = Icons.Default.Wifi,
+                    enabled = supported,
+                    disabledReason = "Needs Android 14 or newer.",
+                    checked = settings.bitPerfectDac,
+                    onCheckedChange = { onUpdateSettings(settings.copy(bitPerfectDac = it)) }
+                )
+            }
+
+            item {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val status by com.example.player.usb.UsbDirectConfig.status.collectAsState()
+                val supported = android.os.Build.VERSION.SDK_INT >= 29
+                SettingSwitchRow(
+                    title = "Direct USB output (experimental)",
+                    description = when {
+                        !supported -> "Needs Android 10 or newer. Your saved choice is kept."
+                        settings.usbDirectOutput -> status
+                        else -> "Stream straight to a USB DAC, bypassing Android's mixer and the sound engine (no EQ, ReplayGain or crossfade). Falls back to normal output if the DAC can't take the format."
+                    },
+                    leadingIcon = Icons.Default.Wifi,
+                    enabled = supported,
+                    disabledReason = "Not available on this Android version.",
+                    checked = settings.usbDirectOutput,
+                    onCheckedChange = { on ->
+                        onUpdateSettings(settings.copy(usbDirectOutput = on))
+                        if (on) runCatching {
+                            val driver = com.decent.usbaudio.UsbAudioDevice.getInstance(context)
+                            driver.findUsbAudioDevice()?.let { d -> if (!driver.hasPermission(d)) driver.requestPermission(d) { } }
+                        }
+                    }
+                )
+            }
+
+            if (settings.usbDirectOutput) {
+                item {
+                    SettingSliderRow(
+                        title = "Direct USB buffer",
+                        description = "Larger buffers survive busy phones and fussy DACs; smaller ones react faster to pause and seek.",
+                        leadingIcon = Icons.Default.Speed,
+                        value = settings.usbDirectBufferMs.toFloat(),
+                        valueRange = 40f..480f,
+                        steps = 10,
+                        valueLabel = { "${it.toInt()} ms" },
+                        onValueChangeFinished = { onUpdateSettings(settings.copy(usbDirectBufferMs = com.example.player.usb.UsbDirectConfig.normalizeBufferMs(it.toInt()))) }
+                    )
+                }
+                item {
+                    SettingSwitchRow(
+                        title = "Fixed volume (full scale)",
+                        description = if (settings.usbDirectFixedVolume) "Sends full-scale audio and leaves volume to the DAC. This can be very loud: lower the DAC or amp first."
+                        else "Follows the system media volume with a software gain, so the volume keys work. Turn on for an untouched signal.",
+                        leadingIcon = Icons.AutoMirrored.Filled.VolumeUp,
+                        checked = settings.usbDirectFixedVolume,
+                        onCheckedChange = { onUpdateSettings(settings.copy(usbDirectFixedVolume = it)) }
+                    )
+                }
+            }
+
+            item { SettingCategoryHeader(title = "Output format") }
+
+            item {
+                SettingSwitchRow(
+                    title = "Hi-res output (32-bit float)",
+                    description = if (settings.soundOriginalQuality) "Requested by Original quality while it is on. Your own choice is kept."
+                    else "Keep decoded audio in floating point for the cleanest path to the DAC. Takes effect after you restart the app.",
+                    leadingIcon = Icons.Default.HighQuality,
+                    enabled = !settings.soundOriginalQuality,
+                    disabledReason = "Turn off Original quality in Sound & EQ first.",
+                    checked = settings.soundHiResOutput || settings.soundOriginalQuality,
+                    onCheckedChange = { onUpdateSettings(settings.copy(soundHiResOutput = it)) }
+                )
+            }
+
+            item {
+                OutputFormatStatusCard(requested = settings.soundHiResOutput, originalQuality = settings.soundOriginalQuality)
+            }
+
+            item { SettingCategoryHeader(title = "Volume & loudness") }
+
+            item {
+                SettingSliderRow(
+                    title = "Player volume",
+                    description = offWhile ?: "Master gain inside Mixtape, on top of the phone volume",
+                    leadingIcon = Icons.AutoMirrored.Filled.VolumeUp,
+                    value = settings.inAppGlassVolume,
+                    valueRange = 0.2f..1.0f,
+                    steps = 15,
+                    valueLabel = { "${(it * 100).roundToInt()}%" },
+                    onValueChangeFinished = { onUpdateSettings(settings.copy(inAppGlassVolume = it)) },
+                    enabled = !direct,
+                    disabledReason = "Turn off " + com.example.audio.eq.BypassModes.labels(modes) + " (Sound & EQ) first."
+                )
+            }
+
+            item {
+                SettingSwitchRow(
+                    title = "Audio Normalization (ReplayGain / EBU R128)",
+                    description = offWhile ?: "Keep loudness consistent between quiet lossless masters and loud releases without squashing dynamics",
+                    leadingIcon = Icons.Default.NetworkCheck,
+                    enabled = !direct,
+                    disabledReason = "Turn off " + com.example.audio.eq.BypassModes.labels(modes) + " (Sound & EQ) first.",
+                    checked = settings.audioNormalization,
+                    onCheckedChange = { onUpdateSettings(settings.copy(audioNormalization = it)) }
+                )
+            }
+
+            if (settings.audioNormalization) {
+                item {
+                    val targets = listOf(-14, -16, -18)
+                    SettingDropdownRow(
+                        title = "Target loudness level",
+                        description = offWhile ?: "-14 LUFS is standard streaming loudness; -16 / -18 LUFS gives audiophile releases extra headroom",
+                        leadingIcon = Icons.Default.Tune,
+                        options = targets,
+                        selected = settings.loudnessTargetLufs.takeIf { it in targets } ?: -14,
+                        optionLabel = { "$it LUFS" },
+                        onSelect = { onUpdateSettings(settings.copy(loudnessTargetLufs = it)) },
+                        enabled = !direct,
+                        disabledReason = "Turn off " + com.example.audio.eq.BypassModes.labels(modes) + " (Sound & EQ) first."
+                    )
+                }
+            }
+
+            item { SettingCategoryHeader(title = "Transitions") }
+
+            item {
+                SettingSliderRow(
+                    title = "Crossfade",
+                    description = offWhile ?: "Simultaneously fades out the ending track while blending in the next track for a seamless overlap. Dolby Atmos tracks can't be blended, so they always play gapless instead.",
+                    leadingIcon = Icons.Default.Timelapse,
+                    value = settings.crossfadeSeconds.toFloat(),
+                    valueRange = 0f..12f,
+                    steps = 11,
+                    valueLabel = { if (it < 0.5f) "Off" else "${it.toInt()} s" },
+                    onValueChangeFinished = { onUpdateSettings(settings.copy(crossfadeSeconds = it.toInt())) },
+                    enabled = !direct,
+                    disabledReason = "Turn off " + com.example.audio.eq.BypassModes.labels(modes) + " (Sound & EQ) first."
+                )
+            }
+
+            item {
+                SettingDropdownRow(
+                    title = "Crossfade curve",
+                    description = when {
+                        direct -> offWhile
+                        settings.crossfadeSeconds > 0 -> "Shape how outgoing and incoming tracks overlap"
+                        else -> "Enable Crossfade above to choose an overlap curve"
+                    },
+                    leadingIcon = Icons.Default.Tune,
+                    options = com.example.player.CrossfadeCurve.labels,
+                    selected = settings.crossfadeCurve.takeIf { it in com.example.player.CrossfadeCurve.labels } ?: "Smooth S-Curve",
+                    optionLabel = { it },
+                    onSelect = { onUpdateSettings(settings.copy(crossfadeCurve = it, djTransition = it == "DJ EQ Cut" || settings.djTransition)) },
+                    enabled = !direct && settings.crossfadeSeconds > 0,
+                    disabledReason = if (direct) "Turn off " + com.example.audio.eq.BypassModes.labels(modes) + " (Sound & EQ) first." else "Set Crossfade above 0 seconds first."
+                )
+            }
+
+            item {
+                SettingSwitchRow(
+                    title = "DJ-style transition",
+                    description = when {
+                        direct -> offWhile
+                        settings.crossfadeSeconds > 0 -> "Low-pass and high-pass filter sweeps during the crossfade: the old song gets muffled while the new one opens up, like a DJ mix"
+                        else -> "Turn Crossfade on first. Then the old song is filtered out while the new one opens up, like a DJ mix"
+                    },
+                    leadingIcon = Icons.Default.GraphicEq,
+                    enabled = !direct && settings.crossfadeSeconds > 0,
+                    disabledReason = if (direct) "Turn off " + com.example.audio.eq.BypassModes.labels(modes) + " (Sound & EQ) first." else "Set Crossfade above 0 seconds first.",
+                    checked = settings.djTransition,
+                    onCheckedChange = { on ->
+                        // The "DJ EQ Cut" curve is the DJ transition: turning the switch off moves to the normal curve.
+                        val curve = if (!on && settings.crossfadeCurve == "DJ EQ Cut") "Smooth S-Curve" else settings.crossfadeCurve
+                        onUpdateSettings(settings.copy(djTransition = on, crossfadeCurve = curve))
                     }
                 )
             }
@@ -198,208 +418,6 @@ fun PlaybackSettingsScreen(
                 )
             }
 
-            item { SettingCategoryHeader(title = "Transitions") }
-
-            item {
-                SettingSliderRow(
-                    title = "Crossfade",
-                    description = offWhile ?: "Simultaneously fades out the ending track while blending in the next track for a seamless overlap",
-                    leadingIcon = Icons.Default.Timelapse,
-                    value = settings.crossfadeSeconds.toFloat(),
-                    valueRange = 0f..12f,
-                    steps = 11,
-                    valueLabel = { if (it < 0.5f) "Off" else "${it.toInt()} s" },
-                    onValueChangeFinished = { onUpdateSettings(settings.copy(crossfadeSeconds = it.toInt())) },
-                    enabled = !direct
-                )
-            }
-
-            item {
-                SettingDropdownRow(
-                    title = "Crossfade curve",
-                    description = when {
-                        direct -> offWhile
-                        settings.crossfadeSeconds > 0 -> "Shape how outgoing and incoming tracks overlap"
-                        else -> "Enable Crossfade above to choose an overlap curve"
-                    },
-                    leadingIcon = Icons.Default.Tune,
-                    options = com.example.player.CrossfadeCurve.labels,
-                    selected = settings.crossfadeCurve.takeIf { it in com.example.player.CrossfadeCurve.labels } ?: "Smooth S-Curve",
-                    optionLabel = { it },
-                    onSelect = { onUpdateSettings(settings.copy(crossfadeCurve = it, djTransition = it == "DJ EQ Cut" || settings.djTransition)) },
-                    enabled = !direct && settings.crossfadeSeconds > 0
-                )
-            }
-
-            item {
-                SettingSwitchRow(
-                    title = "DJ-style transition",
-                    description = when {
-                        direct -> offWhile
-                        settings.crossfadeSeconds > 0 -> "Low-pass and high-pass filter sweeps during the crossfade: the old song gets muffled while the new one opens up, like a DJ mix"
-                        else -> "Turn Crossfade on first. Then the old song is filtered out while the new one opens up, like a DJ mix"
-                    },
-                    leadingIcon = Icons.Default.GraphicEq,
-                    enabled = !direct && settings.crossfadeSeconds > 0,
-                    checked = settings.djTransition,
-                    onCheckedChange = { onUpdateSettings(settings.copy(djTransition = it)) }
-                )
-            }
-
-            item { SettingCategoryHeader(title = "Volume & loudness") }
-
-            item {
-                SettingSliderRow(
-                    title = "Player volume",
-                    description = offWhile ?: "Master gain inside Mixtape, on top of the phone volume",
-                    leadingIcon = Icons.AutoMirrored.Filled.VolumeUp,
-                    value = settings.inAppGlassVolume,
-                    valueRange = 0.2f..1.0f,
-                    steps = 15,
-                    valueLabel = { "${(it * 100).roundToInt()}%" },
-                    onValueChangeFinished = { onUpdateSettings(settings.copy(inAppGlassVolume = it)) },
-                    enabled = !direct
-                )
-            }
-
-            item {
-                SettingSwitchRow(
-                    title = "Audio Normalization (ReplayGain / EBU R128)",
-                    description = offWhile ?: "Keep loudness consistent between quiet lossless masters and loud releases without squashing dynamics",
-                    leadingIcon = Icons.Default.NetworkCheck,
-                    enabled = !direct,
-                    checked = settings.audioNormalization,
-                    onCheckedChange = { onUpdateSettings(settings.copy(audioNormalization = it)) }
-                )
-            }
-
-            if (settings.audioNormalization) {
-                item {
-                    val targets = listOf(-14, -16, -18)
-                    SettingDropdownRow(
-                        title = "Target loudness level",
-                        description = offWhile ?: "-14 LUFS is standard streaming loudness; -16 / -18 LUFS gives audiophile releases extra headroom",
-                        leadingIcon = Icons.Default.Tune,
-                        options = targets,
-                        selected = settings.loudnessTargetLufs.takeIf { it in targets } ?: -14,
-                        optionLabel = { "$it LUFS" },
-                        onSelect = { onUpdateSettings(settings.copy(loudnessTargetLufs = it)) },
-                        enabled = !direct
-                    )
-                }
-            }
-
-            item { SettingCategoryHeader(title = "Audio mode") }
-
-            item {
-                // Bit-perfect implies Pure Direct: show it on and lock it, but never overwrite the saved choice
-                SettingSwitchRow(
-                    title = "Pure Direct",
-                    description = if (settings.bitPerfectDac) "On because Bit-perfect USB is on. Your own Pure Direct choice is kept."
-                    else "Bypass the equalizer, preamp, loudness normalisation, crossfade and in-app volume for an untouched signal",
-                    leadingIcon = Icons.Default.GraphicEq,
-                    enabled = !settings.bitPerfectDac,
-                    checked = settings.soundPureDirect || settings.bitPerfectDac,
-                    onCheckedChange = { onUpdateSettings(settings.copy(soundPureDirect = it)) }
-                )
-            }
-
-            item {
-                val usb by com.example.player.SoundEngine.usbDac.collectAsState()
-                SettingSwitchRow(
-                    title = "USB DAC output",
-                    description = usb?.let { "Connected: $it. Audio is routed to it automatically." }
-                        ?: "Send audio to a USB DAC or USB headset whenever one is plugged in. None connected right now.",
-                    leadingIcon = Icons.Default.HighQuality,
-                    checked = settings.soundPreferUsbDac,
-                    onCheckedChange = { onUpdateSettings(settings.copy(soundPreferUsbDac = it)) }
-                )
-            }
-
-            item {
-                val usb by com.example.player.SoundEngine.usbDac.collectAsState()
-                val supported = android.os.Build.VERSION.SDK_INT >= 34
-                SettingSwitchRow(
-                    title = "Bit-perfect USB (Android 14+)",
-                    description = when {
-                        !supported -> "Needs Android 14 or newer. Your saved choice is kept."
-                        usb == null -> "Ask a USB DAC for bit-perfect mixing: no resampling, mixing or software volume. Takes effect when a USB DAC is connected. Implies Pure Direct."
-                        else -> "Ask $usb for bit-perfect mixing: no resampling, mixing or software volume. Implies Pure Direct."
-                    },
-                    leadingIcon = Icons.Default.Wifi,
-                    enabled = supported,
-                    checked = settings.bitPerfectDac,
-                    onCheckedChange = { onUpdateSettings(settings.copy(bitPerfectDac = it)) }
-                )
-            }
-
-            item {
-                val context = androidx.compose.ui.platform.LocalContext.current
-                val status by com.example.player.usb.UsbDirectConfig.status.collectAsState()
-                val supported = android.os.Build.VERSION.SDK_INT >= 29
-                SettingSwitchRow(
-                    title = "Direct USB output (experimental)",
-                    description = when {
-                        !supported -> "Needs Android 10 or newer. Your saved choice is kept."
-                        settings.usbDirectOutput -> status
-                        else -> "Stream straight to a USB DAC, bypassing Android's mixer and the sound engine (no EQ, ReplayGain or crossfade). Falls back to normal output if the DAC can't take the format."
-                    },
-                    leadingIcon = Icons.Default.Wifi,
-                    enabled = supported,
-                    checked = settings.usbDirectOutput,
-                    onCheckedChange = { on ->
-                        onUpdateSettings(settings.copy(usbDirectOutput = on))
-                        if (on) runCatching {
-                            val driver = com.decent.usbaudio.UsbAudioDevice.getInstance(context)
-                            driver.findUsbAudioDevice()?.let { d -> if (!driver.hasPermission(d)) driver.requestPermission(d) { } }
-                        }
-                    }
-                )
-            }
-
-            if (settings.usbDirectOutput) {
-                item {
-                    SettingSliderRow(
-                        title = "Direct USB buffer",
-                        description = "Larger buffers survive busy phones and fussy DACs; smaller ones react faster to pause and seek.",
-                        leadingIcon = Icons.Default.Speed,
-                        value = settings.usbDirectBufferMs.toFloat(),
-                        valueRange = 40f..480f,
-                        steps = 10,
-                        valueLabel = { "${it.toInt()} ms" },
-                        onValueChangeFinished = { onUpdateSettings(settings.copy(usbDirectBufferMs = com.example.player.usb.UsbDirectConfig.normalizeBufferMs(it.toInt()))) }
-                    )
-                }
-                item {
-                    SettingSwitchRow(
-                        title = "Fixed volume (full scale)",
-                        description = if (settings.usbDirectFixedVolume) "Sends full-scale audio and leaves volume to the DAC. This can be very loud: lower the DAC or amp first."
-                        else "Follows the system media volume with a software gain, so the volume keys work. Turn on for an untouched signal.",
-                        leadingIcon = Icons.AutoMirrored.Filled.VolumeUp,
-                        checked = settings.usbDirectFixedVolume,
-                        onCheckedChange = { onUpdateSettings(settings.copy(usbDirectFixedVolume = it)) }
-                    )
-                }
-            }
-
-            item { SettingCategoryHeader(title = "Output format") }
-
-            item {
-                SettingSwitchRow(
-                    title = "Hi-res output (32-bit float)",
-                    description = if (settings.soundOriginalQuality) "Requested by Original quality while it is on. Your own choice is kept."
-                    else "Keep decoded audio in floating point for the cleanest path to the DAC. Takes effect after you restart the app.",
-                    leadingIcon = Icons.Default.HighQuality,
-                    enabled = !settings.soundOriginalQuality,
-                    checked = settings.soundHiResOutput || settings.soundOriginalQuality,
-                    onCheckedChange = { onUpdateSettings(settings.copy(soundHiResOutput = it)) }
-                )
-            }
-
-            item {
-                OutputFormatStatusCard(requested = settings.soundHiResOutput, originalQuality = settings.soundOriginalQuality)
-            }
-
             item { SettingCategoryHeader(title = "Tempo & skipping") }
 
             item {
@@ -445,6 +463,28 @@ fun PlaybackSettingsScreen(
                     leadingIcon = Icons.Default.Timelapse,
                     checked = settings.skipIntrosOutros,
                     onCheckedChange = { onUpdateSettings(settings.copy(skipIntrosOutros = it)) }
+                )
+            }
+
+            item {
+                SettingSwitchRow(
+                    title = "Offline mode",
+                    description = "Play only downloaded, on-device and fully cached songs and never use the network. Songs that are not available offline are skipped. Handy on flights and in poor signal",
+                    leadingIcon = Icons.Default.Tune,
+                    checked = settings.offlineMode,
+                    onCheckedChange = { onUpdateSettings(settings.copy(offlineMode = it)) }
+                )
+            }
+
+            item {
+                SettingDropdownRow(
+                    title = "Prefetch on mobile data",
+                    description = "How much of the next songs is loaded ahead when you are not on Wi-Fi. Wi-Fi only can add a short pause between songs on mobile data",
+                    leadingIcon = Icons.Default.Tune,
+                    options = com.example.player.PrefetchDataPolicy.labels,
+                    selected = com.example.player.PrefetchDataPolicy.fromLabel(settings.prefetchOnMobileData).label,
+                    optionLabel = { it },
+                    onSelect = { onUpdateSettings(settings.copy(prefetchOnMobileData = it)) }
                 )
             }
 

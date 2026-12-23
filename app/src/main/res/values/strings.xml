@@ -9,6 +9,17 @@
     <string name="library_tab_liked">Liked</string>
     <string name="library_tab_recent">Recent</string>
     <string name="action_retry">Retry</string>
+    <string name="action_try_another_version">Try another version</string>
+    <string name="error_unable_to_connect">Unable to connect. Please try again.</string>
+    <string name="error_unable_to_play">Unable to play this track. Please try again.</string>
+    <string name="error_no_connection_resumes">No connection. Playback resumes when you’re back online.</string>
+    <string name="error_not_available_offline">Not available offline. Download it or turn off Offline mode.</string>
+    <string name="retry_reconnecting">Reconnecting, attempt %1$d of %2$d</string>
+    <string name="retry_waiting_connection">Waiting for connection, attempt %1$d of %2$d</string>
+    <string name="snackbar_offline_mode_on">Offline mode is on. Turn it off to download songs.</string>
+    <string name="snackbar_download_wifi_only">Downloads are set to Wi-Fi only. Connect to Wi-Fi or change this in Settings &gt; Library.</string>
+    <string name="snackbar_removed_from_queue">Removed “%1$s” from the queue</string>
+    <string name="action_undo">Undo</string>
     <string name="action_play_all">Play All</string>
     <string name="action_shuffle">Shuffle</string>
     <string name="cd_play_pause">Play or pause</string>

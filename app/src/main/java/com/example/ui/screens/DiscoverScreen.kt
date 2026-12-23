@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.rounded.Sensors
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
+import com.example.data.model.displayArtists
+import com.example.ui.components.screenHeaderPanel
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,7 +38,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Tune
@@ -46,13 +53,13 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +72,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -87,23 +95,17 @@ import com.example.data.playlist.SavedPlaylist
 import com.example.ui.components.AnimatedEqualizerBars
 import com.example.ui.components.ArtworkImage
 import com.example.ui.components.BrowseShelfCard
-import com.example.ui.components.GlassWeight
-import com.example.ui.components.HeaderIconButton
 import com.example.ui.components.RubberEdges
-import com.example.ui.components.glassCard
 import com.example.ui.components.glassControl
 import com.example.ui.components.rememberRubberBand
 import com.example.ui.components.rubberBandNestedScroll
 import com.example.ui.components.rubberBandOffset
 import com.example.ui.components.scrollParallaxHeader
 import com.example.ui.components.scrollReveal
-import com.example.ui.components.MxChip
-import com.example.ui.components.MxPillAction
 import com.example.ui.components.MxPillButton
 import com.example.ui.components.ShimmerLoadingShelf
 import com.example.ui.components.SongTitleWithExplicit
 import com.example.ui.components.TrackActionsSheet
-import com.example.ui.components.WavyLoadingIndicator
 import com.example.ui.components.lightPressScale
 import com.example.ui.components.pressScale
 import com.example.ui.components.rememberCanonicalArtUrl
@@ -112,11 +114,12 @@ import com.example.ui.theme.LocalTactileHaptics
 import com.example.ui.theme.Mx
 import com.example.ui.theme.MxShape
 import com.example.ui.theme.MxSpace
+import com.example.ui.theme.MxType
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import java.util.Calendar
 
-private val ShelfGap = 10.dp
+private val ShelfGap = 8.dp
 /** Home stays short: at most this many extra shelves under Quick picks / Daily mixes. */
 private const val MAX_HOME_SHELVES = 3
 
@@ -177,9 +180,15 @@ fun DiscoverScreen(
     savedResumePositionMs: (String) -> Long = { 0L },
     onContinueListening: (TrackItem, List<TrackItem>) -> Unit = onPlayTrack,
     /** Opens an artist's page from just a name (artists taken from the listening history have no browse id). */
-    onOpenArtistByName: (String) -> Unit = {}
+    onOpenArtistByName: (String) -> Unit = {},
+    onOpenLiked: () -> Unit = {}
 ) {
     var sheetTrack by remember { mutableStateOf<TrackItem?>(null) }
+    val appContextForHome = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    var signInPromptDismissed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    // read here, not inside the LazyColumn block (that block is not composable)
+    val ytSession = remember { com.example.account.YouTubeAccountSession.get(appContextForHome) }
+    val ytState by ytSession.state.collectAsState()
     // Daily Mix opened like a playlist (tap a mix card)
     var openMixTitle by remember { mutableStateOf<String?>(null) }
     val currentId = playbackState.currentTrack?.videoId
@@ -205,6 +214,40 @@ fun DiscoverScreen(
         }
     }
 
+    // "Because you played X": for each of the last two artists played, the songs YouTube Music's radio and this
+    // listener's own taste rank closest to that song (the same engine autoplay uses). Fetched off the main thread;
+    // a row appears only when it has enough songs to be worth showing.
+    val becauseSeeds = remember(recents) {
+        recents.distinctBy { it.artist.substringBefore(',').trim().lowercase() }.take(2)
+    }
+    val becauseRows by androidx.compose.runtime.produceState(
+        initialValue = emptyList<Pair<TrackItem, HomeShelf>>(),
+        becauseSeeds.map { it.videoId }
+    ) {
+        val app = appContextForHome as? android.app.Application
+        if (app == null || becauseSeeds.isEmpty()) {
+            value = emptyList()
+        } else {
+            val repository = com.example.player.PulseServices.repository(app)
+            val seen = recents.map { it.videoId }.toSet()
+            value = becauseSeeds.mapNotNull { seed ->
+                val songs = runCatching {
+                    repository.fetchSimilarTracks(seed, limit = 14, exclude = seen)
+                }.getOrDefault(emptyList()).filter { it.videoId != seed.videoId }
+                if (songs.size < 4) null else seed to HomeShelf(
+                    title = "Because you played",
+                    subtitle = seed.title,
+                    items = songs.map {
+                        BrowseCard(
+                            id = it.videoId, title = it.title, subtitle = it.artist, thumbnailUrl = it.thumbnailUrl,
+                            type = BrowseItemType.SONG, durationSeconds = it.durationSeconds, isExplicit = it.isExplicit
+                        )
+                    }
+                )
+            }
+        }
+    }
+
     val feedShelves = (homeState as? UiState.Success)?.data
     val quickShelf = remember(feedShelves) {
         feedShelves?.firstOrNull { shelf -> shelf.items.count { it.type == BrowseItemType.SONG } >= 8 }
@@ -216,11 +259,19 @@ fun DiscoverScreen(
     val trendingShelf = remember(feedShelves, quickShelf) {
         feedShelves?.firstOrNull { it !== quickShelf && it.items.size >= 3 && it.title.contains("trending", ignoreCase = true) }
     }
+    // "New releases" / "New albums & singles": shown as its own shelf in the editorial order
+    val newReleasesShelf = remember(feedShelves, quickShelf, trendingShelf) {
+        feedShelves?.firstOrNull { shelf ->
+            shelf !== quickShelf && shelf !== trendingShelf && shelf.items.size >= 3 &&
+                shelf.title.contains("new", ignoreCase = true) &&
+                (shelf.title.contains("release", ignoreCase = true) || shelf.title.contains("album", ignoreCase = true))
+        }
+    }
     val homeArtists = remember(feedShelves, recentlyPlayed, likedTracks) {
         buildHomeArtists(feedShelves.orEmpty(), recentlyPlayed, likedTracks)
     }
-    val otherShelves = remember(feedShelves, quickShelf, trendingShelf) {
-        feedShelves?.filter { it !== quickShelf && it !== trendingShelf && it.items.isNotEmpty() }?.distinctBy { it.title }
+    val otherShelves = remember(feedShelves, quickShelf, trendingShelf, newReleasesShelf) {
+        feedShelves?.filter { it !== quickShelf && it !== trendingShelf && it !== newReleasesShelf && it.items.isNotEmpty() }?.distinctBy { it.title }
             ?.sortedBy { shelf ->
                 UsefulShelfKeywords.indexOfFirst { shelf.title.contains(it, ignoreCase = true) }.takeIf { it >= 0 } ?: Int.MAX_VALUE
             }
@@ -311,6 +362,28 @@ fun DiscoverScreen(
             }
 
             if (isNetworkOffline) {
+                item(key = "ready_offline", contentType = "ready_offline") {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val ready by androidx.compose.runtime.produceState(emptyList<TrackItem>(), recents) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            recents.filter { t ->
+                                com.example.download.TrackDownloads.fileFor(t.videoId) != null ||
+                                    com.example.player.AudioCache.getPersistedStream(context, t.videoId)?.let {
+                                        com.example.player.AudioCache.isFullyCached(context, it.cacheKey, it.contentLengthBytes)
+                                    } == true
+                            }
+                        }
+                    }
+                    if (ready.isNotEmpty()) {
+                        Column {
+                            DiscoverSectionHeader(title = "Ready offline")
+                            RecentStrip(ready, currentId, { onPlayTrack(it, ready) }, { sheetTrack = it })
+                            Spacer(Modifier.height(ShelfGap))
+                        }
+                    }
+                }
+            }
+            if (isNetworkOffline) {
                 item(key = "offline_auto_banner", contentType = "banner") {
                     Surface(
                         color = Mx.slabHigh,
@@ -390,23 +463,147 @@ fun DiscoverScreen(
                                     isCurrent = heroTrack.videoId == currentId,
                                     isPlaying = playbackState.isPlaying,
                                     isResumable = (heroTrack.videoId == currentId) || heroSavedPos > 0L,
-                                    onPlay = { onContinueListening(heroTrack, heroQueue) }
+                                    onPlay = { onContinueListening(heroTrack, heroQueue) },
+                                    recents = recents.drop(1),
+                                    currentId = currentId,
+                                    onPlayRecent = { onPlayTrack(it, recents) },
+                                    onLongPressRecent = { sheetTrack = it },
+                                    onOpenLiked = onOpenLiked,
+                                    onDiscover = onStartTopGenreRadio,
+                                    onDailyMix = {
+                                        // mixes need some history; until then this shuffles the Home picks
+                                        dailyMixes.firstOrNull()?.let { openMixTitle = it.title } ?: onShuffleAll()
+                                    }
                                 )
                                 Spacer(Modifier.height(6.dp))
                             }
                         }
                     }
 
-                    // Quick Access: Recently Played
-                    if (recents.size > 1) {
-                        item(key = "recent_strip", contentType = "recent_strip") {
-                            Column(Modifier.scrollReveal(discoverListState, "recent_strip")) {
-                                DiscoverSectionHeader(title = "Recently played")
-                                RecentStrip(
-                                    tracks = recents.drop(1),
+                    // Personalisation prompt: without a YouTube sign-in the picks are generic, so say so on Home itself.
+                    if (!ytState.signedIn && !signInPromptDismissed) {
+                        item(key = "sign_in_prompt", contentType = "sign_in_prompt") {
+                            SignInForMixesCard(
+                                onSignIn = onOpenSettings,
+                                onDismiss = { signInPromptDismissed = true }
+                            )
+                        }
+                    }
+
+                    // Discovery: Daily Mixes (attached on frame 2+ so above-the-fold renders cleanly in frame 1)
+                    if (renderStage >= 1 && dailyMixes.isNotEmpty()) {
+                        item(key = "daily_mixes", contentType = "daily_mixes") {
+                          Column(Modifier.scrollReveal(discoverListState, "daily_mixes")) {
+                            DiscoverSectionHeader(
+                                title = "Made for you",
+                                subtitle = "Mixes built from what you play and like"
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = MxSpace.gutter),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                itemsIndexed(dailyMixes, key = { idx, mix -> "${mix.title}_$idx" }, contentType = { _, _ -> "daily_mix_card" }) { _, mix ->
+                                    DailyMixCard(
+                                        mix = mix,
+                                        onPlay = { openMixTitle = mix.title }
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(ShelfGap))
+                          }
+                        }
+                    }
+
+                    // Because you played X: personal rows built from the last songs played
+                    if (renderStage >= 1) {
+                        becauseRows.forEachIndexed { index, (seed, shelf) ->
+                            item(key = "because_${index}_${seed.videoId}", contentType = "shelf") {
+                                Column(Modifier.scrollReveal(discoverListState, "because_$index")) {
+                                    DiscoverSectionHeader(title = shelf.title, subtitle = shelf.subtitle)
+                                    CoverShelf(
+                                        shelf = shelf,
+                                        currentId = currentId,
+                                        isPlaying = playbackState.isPlaying,
+                                        onCardClick = { card ->
+                                            val queue = shelf.items.map { it.toTrackItem() }
+                                            onPlayTrack(card.toTrackItem(), queue)
+                                        },
+                                        onSongLongPress = { card -> sheetTrack = card.toTrackItem() }
+                                    )
+                                    Spacer(Modifier.height(ShelfGap))
+                                }
+                            }
+                        }
+                    }
+
+                    // New releases: album artwork is the whole point, so it is a plain cover shelf
+                    if (renderStage >= 1 && newReleasesShelf != null) {
+                        item(key = "new_releases", contentType = "shelf") {
+                            Column(Modifier.scrollReveal(discoverListState, "new_releases")) {
+                                DiscoverSectionHeader(title = "New releases", subtitle = newReleasesShelf.subtitle)
+                                CoverShelf(
+                                    shelf = newReleasesShelf,
                                     currentId = currentId,
-                                    onPlay = { onPlayTrack(it, recents) },
-                                    onLongPress = { sheetTrack = it }
+                                    isPlaying = playbackState.isPlaying,
+                                    onCardClick = { card ->
+                                        if (card.type == BrowseItemType.SONG) {
+                                            val queue = newReleasesShelf.items.filter { it.type == BrowseItemType.SONG }.map { it.toTrackItem() }
+                                            onPlayTrack(card.toTrackItem(), queue)
+                                        } else {
+                                            onOpenCollection(card)
+                                        }
+                                    },
+                                    onSongLongPress = { card -> sheetTrack = card.toTrackItem() }
+                                )
+                                Spacer(Modifier.height(ShelfGap))
+                            }
+                        }
+                    }
+
+                    // Artists: round portraits of the artists you listen to, plus artists the feed suggests
+                    if (renderStage >= 1 && homeArtists.size >= 3) {
+                        item(key = "home_artists", contentType = "home_artists") {
+                            Column(Modifier.scrollReveal(discoverListState, "home_artists")) {
+                                DiscoverSectionHeader(title = "Your favourite artists")
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = MxSpace.gutter),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    itemsIndexed(
+                                        homeArtists,
+                                        key = { idx, a -> "artist_${a.name}_$idx" },
+                                        contentType = { _, _ -> "home_artist" }
+                                    ) { _, artist ->
+                                        HomeArtistItem(
+                                            artist = artist,
+                                            onClick = {
+                                                val card = artist.card
+                                                if (card != null) onOpenCollection(card) else onOpenArtistByName(artist.name)
+                                            }
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(ShelfGap))
+                            }
+                        }
+                    }
+
+                    // Quick Access: Quick Picks
+                    if (quickShelf != null && quickSongs.isNotEmpty()) {
+                        val songs = quickSongs
+                        item(key = "quick_picks", contentType = "quick_picks") {
+                            Column(Modifier.scrollReveal(discoverListState, "quick_picks")) {
+                                DiscoverSectionHeader(
+                                    title = "Recommended tracks",
+                                    subtitle = "Picked from your listening",
+                                    onPlayAll = { onPlayTrack(songs.first(), songs) }
+                                )
+                                QuickPicks(
+                                    tracks = songs.take(20),
+                                    currentId = currentId,
+                                    isPlaying = playbackState.isPlaying,
+                                    onPlay = { onPlayTrack(it, songs) },
+                                    onAddToQueue = { track -> sheetTrack = track }
                                 )
                                 Spacer(Modifier.height(ShelfGap))
                             }
@@ -444,80 +641,6 @@ fun DiscoverScreen(
                                 }
                                 Spacer(Modifier.height(ShelfGap))
                             }
-                        }
-                    }
-
-                    // Quick Access: Quick Picks
-                    if (quickShelf != null && quickSongs.isNotEmpty()) {
-                        val songs = quickSongs
-                        item(key = "quick_picks", contentType = "quick_picks") {
-                            Column(Modifier.scrollReveal(discoverListState, "quick_picks")) {
-                                DiscoverSectionHeader(
-                                    title = quickShelf.title,
-                                    subtitle = quickShelf.subtitle,
-                                    onPlayAll = { onPlayTrack(songs.first(), songs) }
-                                )
-                                QuickPicks(
-                                    tracks = songs.take(20),
-                                    currentId = currentId,
-                                    isPlaying = playbackState.isPlaying,
-                                    onPlay = { onPlayTrack(it, songs) },
-                                    onAddToQueue = { track -> sheetTrack = track }
-                                )
-                                Spacer(Modifier.height(ShelfGap))
-                            }
-                        }
-                    }
-
-                    // Artists: round portraits of the artists you listen to, plus artists the feed suggests
-                    if (renderStage >= 1 && homeArtists.size >= 3) {
-                        item(key = "home_artists", contentType = "home_artists") {
-                            Column(Modifier.scrollReveal(discoverListState, "home_artists")) {
-                                DiscoverSectionHeader(title = "Artists for you")
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = MxSpace.gutter),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                                ) {
-                                    itemsIndexed(
-                                        homeArtists,
-                                        key = { idx, a -> "artist_${a.name}_$idx" },
-                                        contentType = { _, _ -> "home_artist" }
-                                    ) { _, artist ->
-                                        HomeArtistItem(
-                                            artist = artist,
-                                            onClick = {
-                                                val card = artist.card
-                                                if (card != null) onOpenCollection(card) else onOpenArtistByName(artist.name)
-                                            }
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(ShelfGap))
-                            }
-                        }
-                    }
-
-                    // Discovery: Daily Mixes (attached on frame 2+ so above-the-fold renders cleanly in frame 1)
-                    if (renderStage >= 1 && dailyMixes.isNotEmpty()) {
-                        item(key = "daily_mixes", contentType = "daily_mixes") {
-                          Column(Modifier.scrollReveal(discoverListState, "daily_mixes")) {
-                            DiscoverSectionHeader(
-                                title = "Your daily mixes",
-                                subtitle = "Personalized from songs you love"
-                            )
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = MxSpace.gutter),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                itemsIndexed(dailyMixes, key = { idx, mix -> "${mix.title}_$idx" }, contentType = { _, _ -> "daily_mix_card" }) { _, mix ->
-                                    DailyMixCard(
-                                        mix = mix,
-                                        onPlay = { openMixTitle = mix.title }
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(ShelfGap))
-                          }
                         }
                     }
 
@@ -644,25 +767,27 @@ private fun FeedHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .screenHeaderPanel()
             .statusBarsPadding()
-            // bordered liquid-glass panel around the greeting, the radio button and the profile avatar
-            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)
-            .glassCard(RoundedCornerShape(30.dp), GlassWeight.Regular)
-            .padding(start = 18.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+            .padding(start = MxSpace.gutter, end = MxSpace.md, top = MxSpace.md, bottom = MxSpace.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
+            // Starts at 28 sp and shrinks in 8 % steps (down to 20 sp) until it fits beside the two buttons, so it is never cut.
+            var greetingSp by remember { mutableStateOf(30f) }
             Text(
                 text = greeting,
-                style = MaterialTheme.typography.displayMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 31.sp,
-                    lineHeight = 36.sp,
-                    letterSpacing = (-0.6).sp
+                style = MxType.screenTitle.copy(
+                    fontSize = greetingSp.sp,
+                    lineHeight = (greetingSp * 1.2f).sp
                 ),
                 color = Mx.ink,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { layout ->
+                    if (layout.hasVisualOverflow && greetingSp > 20f) greetingSp = (greetingSp * 0.92f).coerceAtLeast(20f)
+                }
             )
             val sub = if (trimmedName.isNotEmpty()) trimmedName else "Discover music for your moment"
             Spacer(Modifier.height(2.dp))
@@ -671,19 +796,23 @@ private fun FeedHeader(
                 style = MaterialTheme.typography.bodyMedium,
                 color = Mx.mist,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            GlassSquareButton(
-                icon = Icons.Rounded.Radio,
-                contentDescription = "Genre Radio",
+            androidx.compose.material3.Surface(
                 onClick = onStartRadio,
-                modifier = Modifier.testTag("start_genre_radio")
-            )
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.size(46.dp).testTag("start_genre_radio")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Sensors, "Genre Radio", tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+            }
             com.example.ui.components.UserInitialButton(
                 name = userName,
                 onClick = onOpenSettings,
@@ -759,7 +888,7 @@ private fun VibeTunerRow(
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                         ),
                         color = if (active) MaterialTheme.colorScheme.onPrimary else Mx.mist,
-                        maxLines = 1
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                 }
             }
@@ -853,21 +982,16 @@ private fun DiscoverSectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = MxSpace.gutter, end = MxSpace.gutter, top = 22.dp, bottom = 10.dp),
+            .padding(start = MxSpace.gutter, end = MxSpace.gutter, top = MxSpace.section, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 26.sp,
-                    lineHeight = 32.sp,
-                    letterSpacing = (-0.4).sp
-                ),
+                style = MxType.section,
                 color = Mx.ink,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.mxMarquee()
             )
             if (subtitle.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
@@ -876,7 +1000,7 @@ private fun DiscoverSectionHeader(
                     style = MaterialTheme.typography.bodySmall,
                     color = Mx.mist,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                 )
             }
         }
@@ -909,7 +1033,7 @@ private fun GlassPlayAllPill(onClick: () -> Unit) {
             text = stringResource(R.string.action_play_all),
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium, fontSize = 15.sp),
             color = Mx.mist,
-            maxLines = 1
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
@@ -949,7 +1073,9 @@ private fun GlassMoodChip(
     Box(
         modifier = modifier
             .height(46.dp)
-            .glassControl(CircleShape, selected = selected)
+            .clip(CircleShape)
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh)
             .semantics { this.selected = selected }
             .clickable(onClick = onClick)
             .padding(horizontal = 24.dp),
@@ -961,8 +1087,8 @@ private fun GlassMoodChip(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 fontSize = 17.sp
             ),
-            color = if (selected) Mx.ink else Mx.ink.copy(alpha = 0.86f),
-            maxLines = 1
+            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
@@ -988,96 +1114,158 @@ private fun FeaturedContinueCard(
     isCurrent: Boolean,
     isPlaying: Boolean,
     isResumable: Boolean = isCurrent,
-    onPlay: () -> Unit
+    onPlay: () -> Unit,
+    recents: List<TrackItem>,
+    currentId: String?,
+    onPlayRecent: (TrackItem) -> Unit,
+    onLongPressRecent: (TrackItem) -> Unit,
+    onOpenLiked: () -> Unit,
+    onDiscover: () -> Unit,
+    onDailyMix: () -> Unit
 ) {
     val (mainTitle, subTitle) = remember(track.title) { splitParenthetical(track.title) }
+    val artUrl = rememberCanonicalArtUrl(track)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // Dark text on light covers (as in the design), white text on dark covers.
+    var lightArt by remember(artUrl) { mutableStateOf(false) }
+    // Ask for the large cover; if the host does not have that size, fall back to the listed one.
+    var heroUrl by remember(artUrl) { mutableStateOf(com.example.data.model.ArtworkRegistry.hdFromUrl(artUrl, 1200)) }
+    // theme surface, not a fixed dark grey: the header below the art uses theme text, unreadable on dark in light mode
+    val panel = Mx.slab
+    val ink = if (lightArt) Color(0xFF151517) else Color.White
+    val soft = ink.copy(alpha = 0.68f)
 
-    Row(
-        modifier = Modifier
-            .padding(horizontal = MxSpace.gutter)
-            .fillMaxWidth()
-            .pressScale(pressedScale = 0.98f, onClick = onPlay)
-            .glassCard(RoundedCornerShape(28.dp), GlassWeight.Regular)
-            .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ArtworkImage(
-            url = rememberCanonicalArtUrl(track),
-            contentDescription = track.title,
-            modifier = Modifier.size(96.dp),
-            shape = RoundedCornerShape(16.dp),
-            decodeSizePx = 384
-        )
-        Spacer(Modifier.width(18.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = when {
-                    isCurrent && isPlaying -> "NOW PLAYING"
-                    isResumable -> "CONTINUE LISTENING"
-                    else -> "LISTEN AGAIN"
-                },
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
-                    letterSpacing = 1.4.sp
-                ),
-                color = Mx.mist,
-                maxLines = 1
-            )
-            Spacer(Modifier.height(6.dp))
-            SongTitleWithExplicit(
-                title = mainTitle,
-                isExplicit = track.isExplicit,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp,
-                    lineHeight = 26.sp
-                ),
-                color = Mx.ink,
-                maxLines = 2,
-                badgeSize = 16.dp,
-                badgeFontSize = 10.sp
-            )
-            if (subTitle != null) {
-                Text(
-                    text = subTitle,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        lineHeight = 25.sp
-                    ),
-                    color = Mx.ink,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+    Box(Modifier.padding(horizontal = MxSpace.gutter).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(panel)) {
+    // The cover fills the whole box.
+    coil.compose.AsyncImage(
+        model = remember(heroUrl) {
+            coil.request.ImageRequest.Builder(context).data(heroUrl).size(1200).allowHardware(false).build()
+        },
+        onError = { if (heroUrl != artUrl) heroUrl = artUrl },
+        contentDescription = track.title,
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        // lifted so the middle of the cover shows behind the title; the blurred layer below fills the gap at the bottom
+        modifier = Modifier.matchParentSize().graphicsLayer { translationY = -size.width * 0.16f },
+        onSuccess = { state ->
+            val bmp = (state.result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            if (bmp != null) {
+                val small = android.graphics.Bitmap.createScaledBitmap(bmp, 8, 8, true)
+                var total = 0f
+                for (x in 0 until 8) for (y in 1 until 6) total += android.graphics.Color.luminance(small.getPixel(x, y))
+                lightArt = total / 40f > 0.45f
+            }
+        }
+    )
+    // Behind the lower half it turns soft (a tiny decode blurs on every Android version, plus a real blur on 12+) ...
+    coil.compose.AsyncImage(
+        model = remember(heroUrl) { coil.request.ImageRequest.Builder(context).data(heroUrl).size(48).build() },
+        contentDescription = null,
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        modifier = Modifier.matchParentSize()
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(0.22f to Color.Transparent, 0.42f to Color.Black),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn
                 )
             }
-            Spacer(Modifier.height(4.dp))
+            .blur(28.dp)
+    )
+    // ... under a light wash of the theme colour, so the song titles stay readable.
+    Box(
+        Modifier.matchParentSize().background(
+            androidx.compose.ui.graphics.Brush.verticalGradient(
+                0.22f to Color.Transparent, 0.42f to panel.copy(alpha = 0.62f), 1f to panel.copy(alpha = 0.82f)
+            )
+        )
+    )
+    Column(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(170.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.4f)).pressScale(pressedScale = 0.98f, onClick = onPlay)) {
+            Column(Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 18.dp, end = 92.dp)) {
+                Text(
+                    text = when {
+                        isCurrent && isPlaying -> "NOW PLAYING"
+                        isResumable -> "CONTINUE LISTENING"
+                        else -> "LISTEN AGAIN"
+                    },
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, letterSpacing = 1.sp),
+                    color = soft,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(6.dp))
+                listOfNotNull(mainTitle, subTitle).forEach { line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 30.sp),
+                        color = ink,
+                        maxLines = 1,
+                        modifier = Modifier.mxMarquee()
+                    )
+                }
+                Spacer(Modifier.height(5.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (track.isExplicit) {
+                        com.example.ui.components.ExplicitBadge(size = 16.dp, fontSize = 10.sp, contentColor = ink.copy(alpha = 0.7f))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(displayArtists(track.artist), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp), color = soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee())
+                }
+            }
+            Box(
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 38.dp, end = 14.dp)
+                    .size(58.dp).clip(CircleShape).background(Color(0xFF17171D)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isCurrent && isPlaying) {
+                    Box(Modifier.size(20.dp)) { AnimatedEqualizerBars(isPlaying = true, barColor = Color.White) }
+                } else {
+                    Icon(Icons.Filled.PlayArrow, "Play ${track.title}", tint = Color.White, modifier = Modifier.size(30.dp))
+                }
+            }
+        }
+        RecentQuickSwap(
+            hasRecents = recents.isNotEmpty(),
+            onOpenLiked = onOpenLiked,
+            onDiscover = onDiscover,
+            onDailyMix = onDailyMix,
+            nowPlayingQuery = (recents + track).firstOrNull { it.videoId == currentId }?.let { "${it.artist} ${it.title}" }
+        ) {
+            RecentStrip(recents, currentId, onPlayRecent, onLongPressRecent)
+        }
+    }
+    }
+}
+
+/** One quiet card on Home: signing in with a YouTube account is what turns the generic picks into personal mixes. */
+@Composable
+private fun SignInForMixesCard(onSignIn: () -> Unit, onDismiss: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .padding(horizontal = MxSpace.gutter, vertical = 6.dp)
+            .fillMaxWidth()
+            .background(Mx.slab, MxShape.slab)
+            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = track.artist,
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
+                text = "Sign in for personalised mixes",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = Mx.ink,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Connect your YouTube account to get picks based on what you actually listen to.",
+                style = MaterialTheme.typography.bodySmall,
                 color = Mx.mist,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.width(12.dp))
-        Box(
-            modifier = Modifier
-                .size(60.dp)
-                .glassControl(CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            if (isCurrent && isPlaying) {
-                Box(Modifier.size(20.dp)) { AnimatedEqualizerBars(isPlaying = true, barColor = Mx.ink) }
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = "Play ${track.title}",
-                    tint = Mx.ink,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-        }
+        androidx.compose.material3.TextButton(onClick = onSignIn) { Text("Sign in", color = Mx.ink) }
+        androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Later", color = Mx.ink) }
     }
 }
 
@@ -1097,15 +1285,13 @@ private fun RecentStrip(
             val isCurrent = track.videoId == currentId
             Column(
                 modifier = Modifier
-                    .width(132.dp)
+                    .width(110.dp)
                     .lightPressScale(onLongClick = { onLongPress(track) }, onClick = { onPlay(track) })
-                    .glassCard(RoundedCornerShape(24.dp), GlassWeight.Regular)
-                    .padding(9.dp)
             ) {
                 ArtworkImage(
                     url = rememberCanonicalArtUrl(track),
                     contentDescription = track.title,
-                    modifier = Modifier.size(114.dp),
+                    modifier = Modifier.size(110.dp),
                     shape = RoundedCornerShape(16.dp),
                     decodeSizePx = 320
                 )
@@ -1119,11 +1305,11 @@ private fun RecentStrip(
                     badgeFontSize = 8.5.sp
                 )
                 Text(
-                    text = track.artist,
+                    text = displayArtists(track.artist),
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                     color = Mx.mist,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                 )
                 Spacer(Modifier.height(3.dp))
             }
@@ -1154,7 +1340,7 @@ private fun QuickPicks(
             Column(
                 modifier = Modifier
                     .width(pageWidth)
-                    .glassCard(RoundedCornerShape(28.dp), GlassWeight.Regular)
+                    .clip(MxShape.hero).background(Mx.slab)
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 val rows = pages[page]
@@ -1230,11 +1416,11 @@ private fun SongRow(
                 color = if (isCurrent) Mx.accentText else Mx.ink
             )
             Text(
-                text = track.artist,
+                text = displayArtists(track.artist),
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp),
                 color = Mx.mist,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
         }
         Box(
@@ -1364,14 +1550,14 @@ private fun DailyMixCard(mix: com.example.data.recommend.DailyMix, onPlay: () ->
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
             Text(
                 text = mix.subtitle,
                 color = Color.White.copy(alpha = 0.74f),
                 fontSize = 12.sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
         }
     }
@@ -1416,13 +1602,46 @@ private fun HomeArtistItem(artist: HomeArtist, onClick: () -> Unit) {
             .testTag("home_artist_${artist.name}"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        ArtworkImage(
-            url = artist.imageUrl,
-            contentDescription = artist.name,
-            modifier = Modifier.size(96.dp),
-            shape = CircleShape,
-            decodeSizePx = 288
-        )
+        // History artists have no card, so their real picture is looked up; initials show until (or unless) it is found.
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val photo by androidx.compose.runtime.produceState(artist.card?.let { artist.imageUrl }, artist.name, artist.card) {
+            if (artist.card == null) value = com.example.data.music.ArtistImages.find(context, artist.name)
+        }
+        val picture = photo
+        if (picture != null) {
+            ArtworkImage(
+                url = picture,
+                contentDescription = artist.name,
+                modifier = Modifier.size(96.dp),
+                shape = CircleShape,
+                decodeSizePx = 288
+            )
+        } else {
+            // No artist photo found. A circular crop of an album
+            // cover cuts its lettering ("JOHN FOGE..."). A centred initials badge in a per-artist colour reads cleanly.
+            val initials = remember(artist.name) {
+                artist.name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2)
+                    .joinToString("") { it.first().uppercaseChar().toString() }.ifEmpty { "?" }
+            }
+            val hue = remember(artist.name) { (artist.name.lowercase().hashCode().toLong().and(0xFFFF) % 360).toFloat() }
+            Box(
+                modifier = Modifier
+                    .size(96.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                androidx.compose.ui.graphics.Color.hsv(hue, 0.45f, 0.55f),
+                                androidx.compose.ui.graphics.Color.hsv((hue + 40f) % 360f, 0.55f, 0.32f)
+                            )
+                        )
+                    )
+                    .semantics { contentDescription = artist.name },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(text = initials, color = androidx.compose.ui.graphics.Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+            }
+        }
         Spacer(Modifier.height(8.dp))
         Text(
             text = artist.name,
@@ -1431,7 +1650,7 @@ private fun HomeArtistItem(artist: HomeArtist, onClick: () -> Unit) {
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center, modifier = androidx.compose.ui.Modifier.mxMarquee()
         )
     }
 }
@@ -1496,8 +1715,8 @@ private fun TrendingPosterCard(
                 fontWeight = FontWeight.Bold,
                 fontSize = 20.sp,
                 lineHeight = 24.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 1,
+                modifier = Modifier.mxMarquee()
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -1505,7 +1724,7 @@ private fun TrendingPosterCard(
                 color = Color.White.copy(alpha = 0.76f),
                 fontSize = 13.sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
         }
     }

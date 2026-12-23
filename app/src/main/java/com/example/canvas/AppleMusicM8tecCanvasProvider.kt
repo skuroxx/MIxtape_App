@@ -41,17 +41,12 @@ class AppleMusicM8tecCanvasProvider(
     private fun parseArtworkResponse(root: JSONObject, query: CanvasQuery): CanvasCandidate? {
         val json = root.optJSONObject("data") ?: root
 
-        val name = json.optString("name").takeIf { it.isNotBlank() }
-            ?: json.optString("albumName").takeIf { it.isNotBlank() }
-            ?: query.title
-
-        val artist = json.optString("artistName").takeIf { it.isNotBlank() }
-            ?: json.optString("artist").takeIf { it.isNotBlank() }
-            ?: query.artist
-
-        val album = json.optString("albumName").takeIf { it.isNotBlank() }
-            ?: json.optString("album").takeIf { it.isNotBlank() }
-            ?: query.album
+        // A reply that does not say which release it is cannot be checked, so it is not used (filling the gaps with the
+        // playing song's own names made every reply "match").
+        val artist = json.optString("artistName").ifBlank { json.optString("artist") }.takeIf { it.isNotBlank() } ?: return null
+        val album = json.optString("albumName").ifBlank { json.optString("album") }
+            .ifBlank { json.optString("name") }.takeIf { it.isNotBlank() } ?: return null
+        if (!CanvasValidator.albumMatches(query.album.ifBlank { query.title }, album)) return null
 
         val tallUrl = json.optString("tallUrl").takeIf { it.startsWith("https://") }
             ?: json.optString("verticalUrl").takeIf { it.startsWith("https://") }
@@ -70,7 +65,7 @@ class AppleMusicM8tecCanvasProvider(
 
         return CanvasCandidate(
             artwork = CanvasArtwork(videoUrl, aspect, source = this.name),
-            title = name,
+            title = null,
             artist = artist,
             album = album
         )

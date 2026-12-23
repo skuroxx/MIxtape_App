@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
+import com.example.data.model.displayArtists
 import com.example.ui.components.rememberRubberBand
 import com.example.ui.components.rubberBandHeroStretch
 import com.example.ui.components.rubberBandNestedScroll
@@ -124,7 +127,7 @@ fun DailyMixScreen(
                         fontWeight = FontWeight.Bold,
                         fontSize = 26.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -132,7 +135,7 @@ fun DailyMixScreen(
                         color = Mx.mist,
                         fontSize = 14.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -216,11 +219,11 @@ fun DailyMixScreen(
                         )
                         val duration = if (track.durationSeconds > 0) TrackMetadataFormatter.formatDurationSeconds(track.durationSeconds) else ""
                         Text(
-                            text = if (duration.isEmpty()) track.artist else "${track.artist} \u2022 $duration",
+                            text = if (duration.isEmpty()) track.artist else "${displayArtists(track.artist)} \u2022 $duration",
                             color = Mx.mist,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            fontSize = 13.5.sp
+                            fontSize = 13.5.sp, modifier = androidx.compose.ui.Modifier.mxMarquee()
                         )
                     }
                     IconButton(onClick = { onSongOptions(track) }) {

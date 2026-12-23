@@ -39,7 +39,8 @@ data class EqProfile(
         eqEnabled = eqEnabled,
         eqPreset = eqPreset,
         preampDb = preampDb,
-        autoEq = if (autoEqEnabled && autoEqProfile.isNotBlank()) AutoEqParser.parse(autoEqProfile, autoEqName).profile else null,
+        autoEq = if (autoEqEnabled && autoEqProfile.isNotBlank()) AutoEqParser.parse(com.example.audio.autoeq.AutoEqTuning.strip(autoEqProfile), autoEqName).profile
+            ?.let { com.example.audio.autoeq.AutoEqTuning.read(autoEqProfile).applyTo(it) } else null,
         autoEqStrength = autoEqStrength.coerceIn(0, 100) / 100f,
         custom = if (customEnabled && customEq.isNotBlank()) AutoEqParser.parse(customEq, "Custom").profile else null
     )

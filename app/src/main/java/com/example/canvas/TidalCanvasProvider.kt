@@ -70,7 +70,8 @@ class TidalCanvasProvider(
             Hit(title, artist, album.optString("id"), albumTitle, album.optString("videoCover").takeUnless { album.isNull("videoCover") } ?: "", albumScore)
         }.sortedByDescending { it.score }
 
-        for (hit in hits.take(3)) {
+        // another release of the song has a different cover: with a known album, only that album counts
+        for (hit in hits.filter { query.album.isBlank() || it.score >= CanvasValidator.ALBUM_MIN }.take(3)) {
             var cover = hit.cover
             if (cover.isBlank() && hit.albumId.isNotBlank()) {
                 // Track objects do not always carry videoCover directly; query the album once

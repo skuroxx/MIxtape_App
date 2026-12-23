@@ -82,7 +82,7 @@ class InnerTubeCategorySearchService(
                 category = category,
                 results = CategorySearchParser.parseCategoryResults(rawJson, category)
             )
-            cache.put(cleanQuery, category, parsed)
+            if (parsed.isNotEmpty()) cache.put(cleanQuery, category, parsed)
             Result.success(parsed)
         } catch (c: CancellationException) {
             throw c

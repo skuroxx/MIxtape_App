@@ -75,8 +75,8 @@ class HeadroomPlannerTest {
     }
 
     @Test
-    fun newInstallsStartAtPlusTwelveAndTheRangeAllowsIt() {
-        assertEquals(12f, UserSettings().soundPreampDb, 0f)
+    fun newInstallsStartAtZeroAndTheRangeStillAllowsPlusTwelve() {
+        assertEquals(0f, UserSettings().soundPreampDb, 0f)
     }
 
     @Test

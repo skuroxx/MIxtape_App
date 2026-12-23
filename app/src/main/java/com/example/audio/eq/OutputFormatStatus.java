@@ -90,6 +90,9 @@ public final class OutputFormatStatus {
         }
         if (actualIsFloat()) return "32-bit float output is active";
         if (actualEncoding == ENCODING_UNKNOWN) return "32-bit output is enabled; waiting for audio to start";
-        return "32-bit output is enabled, but the current stream is playing as " + encodingName(actualEncoding);
+        String why = actualEncoding == ENCODING_PCM_16BIT
+                ? ". This option only widens 24-bit, 32-bit and float sources; a 16-bit stream is passed on unchanged."
+                : "";
+        return "32-bit output is enabled, but the current stream is playing as " + encodingName(actualEncoding) + why;
     }
 }

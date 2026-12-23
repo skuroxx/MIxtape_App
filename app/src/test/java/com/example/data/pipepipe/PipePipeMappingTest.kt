@@ -24,6 +24,10 @@ class PipePipeMappingTest {
         headers: Map<String, String>? = null
     ) = RawPipePipeAudio(itag, content, isUrl, progressive, baseMime, codec, averageBitrate, bitrate, sampleRate, contentLength, approxDurationMs, headers)
 
+    @Test fun kbpsAverageBitrateIsConvertedToBps() {
+        assertEquals(160_000, mapPipePipeAudio(raw(averageBitrate = 160))!!.bitrateBps)
+    }
+
     @Test fun progressiveHttpsStreamIsAccepted() {
         val a = mapPipePipeAudio(raw())
         assertNotNull(a)

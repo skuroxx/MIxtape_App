@@ -57,6 +57,8 @@ object SoundEngine {
         val preampDb: Float = 0f,
         val pureDirect: Boolean = false,
         val preferUsbDac: Boolean = true,
+        /** The output the listener picked (OutputSelection key); blank = automatic. */
+        val preferredOutputKey: String = "",
         val bitPerfect: Boolean = false,
         val skipSilence: Boolean = false,
         /** Original Quality: temporary non-destructive bypass of all processing. */
@@ -400,10 +402,24 @@ object SoundEngine {
             val c = _config.value
             val usb = findUsbDevice()
             _usbDac.value = usb?.productName?.toString()?.takeIf { it.isNotBlank() } ?: usb?.let { "USB audio device" }
-            val target = if ((c.preferUsbDac || c.bitPerfect) && usb != null) usb else null
+            // The output the listener picked wins when it is connected; otherwise the USB DAC rule; otherwise the system routes.
+            val devices = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.isSink } }
+                .getOrDefault(emptyList())
+            val chosen = OutputSelection.pick(
+                preferredKey = c.preferredOutputKey,
+                preferUsb = c.preferUsbDac || c.bitPerfect,
+                devices = devices.map { OutputCandidate(it.id, outputKeyOf(it), it.type, it.productName?.toString().orEmpty()) }
+            )
+            val target = chosen?.let { pick -> devices.firstOrNull { it.id == pick.id } }
             runCatching { player.setPreferredAudioDevice(target) }
                 .onFailure { Log.w(TAG, "Preferred audio device refused: ${it.message}") }
-            applyBitPerfect(target, c.bitPerfect, usbPresent = usb != null)
+            // Bit-perfect only exists on a USB DAC: playing through another output means it cannot be engaged.
+            val bitPerfectDevice = when {
+                target == null -> if (c.bitPerfect) usb else null
+                OutputSelection.isUsb(target.type) -> target
+                else -> null
+            }
+            applyBitPerfect(bitPerfectDevice, c.bitPerfect, usbPresent = usb != null)
         }
 
         private var lastMixerKey: String? = null

@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -42,14 +44,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import coil.compose.AsyncImage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /**
  * Background for Home / Search / Library: the theme background with a soft glow in the colour of the song that is
@@ -114,17 +112,9 @@ fun LargeScreenHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .screenHeaderPanel()
             .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
-            .then(
-                if (glassPanel) {
-                    Modifier
-                        .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)
-                        .glassCard(RoundedCornerShape(28.dp), GlassWeight.Regular)
-                        .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)
-                } else {
-                    Modifier.padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 8.dp)
-                }
-            ),
+            .padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (leading != null) {
@@ -135,15 +125,15 @@ fun LargeScreenHeader(
             if (enableAuraGlow) {
                 AuraText(
                     text = title,
-                    style = MaterialTheme.typography.displayMedium
+                    style = com.example.ui.theme.MxType.screenTitle
                 )
             } else {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.displayMedium,
+                    style = com.example.ui.theme.MxType.screenTitle,
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                 )
             }
             if (!subtitle.isNullOrBlank()) {
@@ -158,7 +148,7 @@ fun LargeScreenHeader(
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), modifier = androidx.compose.ui.Modifier.mxMarquee()
                 )
             }
         }
@@ -183,7 +173,7 @@ fun HeaderIconButton(
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.88f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
         label = "header_btn_scale"
     )
     val scheme = MaterialTheme.colorScheme
@@ -214,8 +204,6 @@ fun HeaderIconButton(
     }
 }
 
-private val AvatarColors = listOf(0xFFE5484D, 0xFFF76B15, 0xFFE5A100, 0xFF30A46C, 0xFF12A594, 0xFF0091FF, 0xFF6E56CF, 0xFFD6409F).map { Color(it) }
-
 /** Header button showing the user's first letter on a colour picked from their name (same name, same colour). Opens Settings. */
 @Composable
 fun UserInitialButton(name: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -231,9 +219,7 @@ fun UserInitialButton(name: String, onClick: () -> Unit, modifier: Modifier = Mo
     Box(
         modifier = modifier
             .size(46.dp)
-            .border(width = 2.5.dp, color = ring, shape = CircleShape)
-            .padding(4.dp)
-            .clip(CircleShape)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
             .background(container)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -244,4 +230,15 @@ fun UserInitialButton(name: String, onClick: () -> Unit, modifier: Modifier = Mo
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold)
         )
     }
+}
+
+/** The one header panel used by Home, Search, Library and Create. */
+@Composable
+fun Modifier.screenHeaderPanel(): Modifier {
+    val shape = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.background.luminance() < 0.5f
+    return padding(bottom = 12.dp).clip(shape)
+        .background(if (dark) Color(0xFF0D0D0E) else scheme.surfaceContainer)
+        .border(1.dp, scheme.onBackground.copy(alpha = 0.08f), shape)
 }

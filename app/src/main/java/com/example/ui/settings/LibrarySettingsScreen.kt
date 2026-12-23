@@ -3,7 +3,6 @@ package com.example.ui.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +27,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import coil.imageLoader
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -62,6 +60,8 @@ fun LibrarySettingsScreen(
         cacheBytes = cacheSizes[com.example.cache.AppCaches.Category.PLAYER] ?: 0L
     }
     androidx.compose.runtime.LaunchedEffect(Unit) { refreshCacheSizes() }
+    // Which cache the person asked to clear; null = no dialog. TEMP stands for "everything" (clearAll).
+    var pendingCacheClear by remember { mutableStateOf<com.example.cache.AppCaches.Category?>(null) }
     val backupExportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -103,17 +103,20 @@ fun LibrarySettingsScreen(
         }
     }
 
+    val settingsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    SettingsFocusEffect(settingsListState)
     SettingSubscreenScaffold(
         title = "Library & Content",
         onBack = onBack
     ) { paddingValues ->
         LazyColumn(
+            state = settingsListState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             item {
                 SettingCategoryHeader(title = "Downloads")
@@ -137,62 +140,6 @@ fun LibrarySettingsScreen(
             }
 
             item {
-                SettingCategoryHeader(title = "Playlist Import")
-            }
-
-            item {
-                SettingRow(
-                    title = "Import Spotify & YT Music Playlist",
-                    description = "Paste a Spotify or YouTube Music playlist link to import all tracks into your queue",
-                    leadingIcon = Icons.Default.AddLink,
-                    onClick = { showImportDialog = true },
-                    trailing = {
-                        Text(
-                            text = "Import",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                )
-            }
-
-            item {
-                SettingCategoryHeader(title = "Local Files & Storage")
-            }
-
-            item {
-                SettingSwitchRow(
-                    title = "Include Local Audio Files",
-                    description = "Adds an \"On this device\" playlist with the songs stored on your phone: FLAC, WAV, ALAC, MP3, AAC, OGG (Library > Playlists)",
-                    leadingIcon = Icons.Default.SdStorage,
-                    checked = settings.localSongsEnabled && com.example.data.local.LocalMusic.hasPermission(context),
-                    onCheckedChange = { on ->
-                        when {
-                            !on -> onUpdateSettings(settings.copy(localSongsEnabled = false))
-                            com.example.data.local.LocalMusic.hasPermission(context) ->
-                                onUpdateSettings(settings.copy(localSongsEnabled = true))
-                            else -> storagePermissionLauncher.launch(com.example.data.local.LocalMusic.requiredPermission())
-                        }
-                    }
-                )
-            }
-
-            item {
-                SettingRow(
-                    title = "Custom Download Folder",
-                    description = "Android/data/<app>/files/Music/Mixtape",
-                    leadingIcon = Icons.Default.Folder,
-                    trailing = {
-                        Text(
-                            text = "Mixtape",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                )
-            }
-
-            item {
                 SettingCategoryHeader(title = "Downloads & Offline")
             }
 
@@ -203,6 +150,16 @@ fun LibrarySettingsScreen(
                     title = "Downloads",
                     description = "Songs are saved in the app's Music folder for offline listening. Use the download button in the player. Using ${"%.0f".format(downloadedMb)} MB for ${downloaded.size} songs (not part of the cache; delete songs to free it).",
                     leadingIcon = Icons.Default.Download
+                )
+            }
+
+            item {
+                SettingSwitchRow(
+                    title = "Download over Wi-Fi only",
+                    description = "New downloads wait for an unmetered network instead of using mobile data",
+                    leadingIcon = Icons.Default.Download,
+                    checked = settings.downloadWifiOnly,
+                    onCheckedChange = { onUpdateSettings(settings.copy(downloadWifiOnly = it)) }
                 )
             }
 
@@ -245,6 +202,62 @@ fun LibrarySettingsScreen(
             }
 
             item {
+                SettingCategoryHeader(title = "Local Files & Storage")
+            }
+
+            item {
+                SettingSwitchRow(
+                    title = "Include Local Audio Files",
+                    description = "Adds an \"On this device\" playlist with the songs stored on your phone: FLAC, WAV, ALAC, MP3, AAC, OGG (Library > Playlists)",
+                    leadingIcon = Icons.Default.SdStorage,
+                    checked = settings.localSongsEnabled && com.example.data.local.LocalMusic.hasPermission(context),
+                    onCheckedChange = { on ->
+                        when {
+                            !on -> onUpdateSettings(settings.copy(localSongsEnabled = false))
+                            com.example.data.local.LocalMusic.hasPermission(context) ->
+                                onUpdateSettings(settings.copy(localSongsEnabled = true))
+                            else -> storagePermissionLauncher.launch(com.example.data.local.LocalMusic.requiredPermission())
+                        }
+                    }
+                )
+            }
+
+            item {
+                SettingRow(
+                    title = "Custom Download Folder",
+                    description = "Android/data/<app>/files/Music/Mixtape",
+                    leadingIcon = Icons.Default.Folder,
+                    trailing = {
+                        Text(
+                            text = "Mixtape",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                )
+            }
+
+            item {
+                SettingCategoryHeader(title = "Playlist Import")
+            }
+
+            item {
+                SettingRow(
+                    title = "Import Spotify & YT Music Playlist",
+                    description = "Paste a Spotify or YouTube Music playlist link to import all tracks into your queue",
+                    leadingIcon = Icons.Default.AddLink,
+                    onClick = { showImportDialog = true },
+                    trailing = {
+                        Text(
+                            text = "Import",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                )
+            }
+
+            item {
                 SettingCategoryHeader(title = "YouTube Sync")
             }
 
@@ -263,6 +276,7 @@ fun LibrarySettingsScreen(
                     leadingIcon = Icons.Default.Sync,
                     checked = settings.syncYouTube && ytSignedIn,
                     enabled = ytSignedIn,
+                    disabledReason = "Sign in to YouTube Music first.",
                     onCheckedChange = { onUpdateSettings(settings.copy(syncYouTube = it)) }
                 )
             }
@@ -318,97 +332,73 @@ fun LibrarySettingsScreen(
                 )
             }
 
-            item {
-                SettingRow(
-                    title = "Clear Player Cache",
-                    description = "Pre-buffered audio. The song playing and the next one are kept. Used: ${com.example.cache.AppCaches.formatMb(cacheSizes[com.example.cache.AppCaches.Category.PLAYER] ?: 0L)}.",
-                    leadingIcon = Icons.Default.CleaningServices,
-                    onClick = {
-                        scope.launch {
-                            com.example.cache.AppCaches.clear(context, com.example.cache.AppCaches.Category.PLAYER)
-                            refreshCacheSizes()
-                            android.widget.Toast.makeText(context, "Player cache cleared", android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    trailing = {
-                        Text(
-                            text = "Clear",
-                            style = MaterialTheme.typography.labelLarge.copy(color = Color(0xFFFF453A))
-                        )
-                    }
-                )
-            }
+            item { SettingCategoryHeader(title = "Clear cache") }
 
-            item {
-                SettingRow(
-                    title = "Clear Canvas Cache",
-                    description = "Canvas and animated-artwork videos, and remembered canvas lookups. Used: ${com.example.cache.AppCaches.formatMb(cacheSizes[com.example.cache.AppCaches.Category.CANVAS] ?: 0L)}.",
-                    leadingIcon = Icons.Default.CleaningServices,
-                    onClick = {
-                        scope.launch {
-                            com.example.cache.AppCaches.clear(context, com.example.cache.AppCaches.Category.CANVAS)
-                            refreshCacheSizes()
-                            android.widget.Toast.makeText(context, "Canvas cache cleared", android.widget.Toast.LENGTH_SHORT).show()
+            // One row per cache, each with its size and a confirmation. The last row clears all of them.
+            val cacheRows = listOf(
+                Triple(com.example.cache.AppCaches.Category.PLAYER, "Player cache", "Pre-buffered audio. The song playing and the next one are kept."),
+                Triple(com.example.cache.AppCaches.Category.CANVAS, "Canvas cache", "Canvas and animated-artwork videos, and remembered canvas lookups."),
+                Triple(com.example.cache.AppCaches.Category.THUMBNAILS, "Thumbnail cache", "Cached album artwork."),
+                Triple(com.example.cache.AppCaches.Category.TEMP, "Everything above and temporary files", "Downloads and playlists are kept.")
+            )
+            cacheRows.forEach { (category, label, blurb) ->
+                item(key = "clear_cache_${category.name}") {
+                    val isAll = category == com.example.cache.AppCaches.Category.TEMP
+                    val size = if (isAll) cacheSizes.values.sum() else (cacheSizes[category] ?: 0L)
+                    SettingRow(
+                        title = "Clear $label",
+                        description = "$blurb Used: ${com.example.cache.AppCaches.formatMb(size)}.",
+                        leadingIcon = Icons.Default.CleaningServices,
+                        onClick = { pendingCacheClear = category },
+                        trailing = {
+                            Text(
+                                text = com.example.cache.AppCaches.formatMb(size),
+                                style = MaterialTheme.typography.labelLarge.copy(color = Color(0xFFFF453A))
+                            )
                         }
-                    },
-                    trailing = {
-                        Text(
-                            text = "Clear",
-                            style = MaterialTheme.typography.labelLarge.copy(color = Color(0xFFFF453A))
-                        )
-                    }
-                )
-            }
-
-            item {
-                SettingRow(
-                    title = "Clear Thumbnail Cache",
-                    description = "Cached album artwork. Used: ${com.example.cache.AppCaches.formatMb(cacheSizes[com.example.cache.AppCaches.Category.THUMBNAILS] ?: 0L)}.",
-                    leadingIcon = Icons.Default.CleaningServices,
-                    onClick = {
-                        scope.launch {
-                            com.example.cache.AppCaches.clear(context, com.example.cache.AppCaches.Category.THUMBNAILS)
-                            refreshCacheSizes()
-                            android.widget.Toast.makeText(context, "Thumbnail cache cleared", android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    trailing = {
-                        Text(
-                            text = "Clear",
-                            style = MaterialTheme.typography.labelLarge.copy(color = Color(0xFFFF453A))
-                        )
-                    }
-                )
-            }
-
-            item {
-                SettingRow(
-                    title = "Clear Cache & Temporary Files",
-                    description = "Everything above plus temporary files. Downloads and playlists are kept.",
-                    leadingIcon = Icons.Default.CleaningServices,
-                    onClick = {
-                        scope.launch {
-                            com.example.cache.AppCaches.clearAll(context)
-                            refreshCacheSizes()
-                            android.widget.Toast.makeText(context, "Cache cleared", android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    trailing = {
-                        Text(
-                            text = "Clear",
-                            style = MaterialTheme.typography.labelLarge.copy(color = Color(0xFFFF453A))
-                        )
-                    }
-                )
+                    )
+                }
             }
         }
+    }
+
+    pendingCacheClear?.let { category ->
+        val isAll = category == com.example.cache.AppCaches.Category.TEMP
+        val name = when (category) {
+            com.example.cache.AppCaches.Category.PLAYER -> "the player cache"
+            com.example.cache.AppCaches.Category.CANVAS -> "the canvas cache"
+            com.example.cache.AppCaches.Category.THUMBNAILS -> "the thumbnail cache"
+            com.example.cache.AppCaches.Category.TEMP -> "all caches and temporary files"
+        }
+        val size = if (isAll) cacheSizes.values.sum() else (cacheSizes[category] ?: 0L)
+        AlertDialog(
+            onDismissRequest = { pendingCacheClear = null },
+            title = { Text("Clear $name?") },
+            text = {
+                Text(
+                    "This frees about ${com.example.cache.AppCaches.formatMb(size)}. " +
+                        "Downloads, playlists and settings are not touched; cleared items are fetched again when needed."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingCacheClear = null
+                    scope.launch {
+                        if (isAll) com.example.cache.AppCaches.clearAll(context) else com.example.cache.AppCaches.clear(context, category)
+                        refreshCacheSizes()
+                        android.widget.Toast.makeText(context, "Cleared", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Clear", color = Color(0xFFFF453A)) }
+            },
+            dismissButton = { TextButton(onClick = { pendingCacheClear = null }) { Text("Cancel") } }
+        )
     }
 
     if (showImportDialog) {
         AlertDialog(
             onDismissRequest = { showImportDialog = false },
             title = {
-                Text("Import Playlist via Link", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Text("Import Playlist via Link", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
             },
             text = {
                 Column {
@@ -426,9 +416,9 @@ fun LibrarySettingsScreen(
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                         )
                     )
                 }
@@ -453,7 +443,7 @@ fun LibrarySettingsScreen(
                     Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
-            containerColor = Color(0xFF18181C),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(20.dp)
         )
     }

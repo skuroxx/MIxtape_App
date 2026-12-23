@@ -1,5 +1,7 @@
 package com.example.canvas
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -20,10 +22,17 @@ import java.util.Locale
 class AppleMusicCanvasProvider(
     private val http: OkHttpClient,
     private val developerToken: () -> String? = { null },
-    private val storefront: () -> String = { "us" }
+    private val storefront: () -> String = { "us" },
+    /** Keeps the scraped web-player token across launches, so the first cover does not wait for a new scrape. */
+    private val loadToken: () -> String? = { null },
+    private val saveToken: (String) -> Unit = {}
 ) : CanvasProvider {
 
     override val name = "apple"
+
+    // the first lookup may have to fetch the web player's script for a token before it can search
+    override val timeoutMs: Long get() = 12_000L
+    private val tokenLock = Mutex()
 
     @Volatile private var livePublicToken: String? = null
     @Volatile private var tokenFetchAttemptedAtMs: Long = 0L
@@ -48,11 +57,13 @@ class AppleMusicCanvasProvider(
         null
     }
 
-    private suspend fun activePublicToken(): String {
-        val cached = livePublicToken
-        if (cached != null && !isJwtExpired(cached)) return cached
-        if (!isJwtExpired(DEFAULT_APPLE_MUSIC_TOKEN)) return DEFAULT_APPLE_MUSIC_TOKEN
-        return refreshPublicToken() ?: DEFAULT_APPLE_MUSIC_TOKEN
+    // Locked: songs looked up at the same time must wait for one scrape, not fall back to the expired built-in token.
+    private suspend fun activePublicToken(): String = tokenLock.withLock {
+        livePublicToken?.takeIf { !isJwtExpired(it) }
+            ?: loadToken()?.takeIf { !isJwtExpired(it) }?.also { livePublicToken = it }
+            ?: DEFAULT_APPLE_MUSIC_TOKEN.takeIf { !isJwtExpired(it) }
+            ?: refreshPublicToken()
+            ?: DEFAULT_APPLE_MUSIC_TOKEN
     }
 
     private suspend fun refreshPublicToken(): String? {
@@ -77,10 +88,12 @@ class AppleMusicCanvasProvider(
                 if (!jsReply.ok) continue
                 val jwt = findWebPlayerJwt(jsReply.text, System.currentTimeMillis() / 1000L) ?: continue
                 livePublicToken = jwt
+                saveToken(jwt)
                 return jwt
             }
             null
         } catch (c: kotlinx.coroutines.CancellationException) {
+            tokenFetchAttemptedAtMs = 0L
             throw c
         } catch (e: Exception) {
             null
@@ -113,11 +126,15 @@ class AppleMusicCanvasProvider(
             val attrs = item.optJSONObject("attributes") ?: continue
             val songName = attrs.optString("name")
             val artistName = attrs.optString("artistName")
-            val collectionName = attrs.optString("collectionName")
+            val collectionName = attrs.optString("albumName").ifBlank { attrs.optString("collectionName") }
 
             if (isBlacklisted(songName) || isBlacklisted(collectionName)) continue
             if (!CanvasValidator.artistMatches(query.artist, artistName)) continue
             if (!CanvasValidator.titleMatches(query.title, songName)) continue
+            // the same song sits on singles, albums and compilations, each with its own cover: keep to the playing one
+            if (query.album.isNotBlank() && collectionName.isNotBlank() &&
+                !CanvasValidator.albumMatches(query.album, collectionName)
+            ) continue
 
             // A. Check if editorialVideo is present directly on the song
             val directVideo = attrs.optJSONObject("editorialVideo")?.let(::pickVideo)
@@ -158,7 +175,10 @@ class AppleMusicCanvasProvider(
 
             if (isBlacklisted(albumName)) continue
             if (!CanvasValidator.artistMatches(query.artist, artistName)) continue
-            if (query.album.isNotBlank() && !CanvasValidator.albumMatches(query.album, albumName)) continue
+            // With no album to compare, only a release named after the song (its single) is safe. Accepting any album
+            // by the artist is what put another record's animation on a song.
+            val wanted = query.album.ifBlank { query.title }
+            if (!CanvasValidator.albumMatches(wanted, albumName)) continue
 
             val video = attrs.optJSONObject("editorialVideo")?.let(::pickVideo)
                 ?: attrs.optString("id").takeIf { it.isNotBlank() }?.let { id ->
@@ -247,7 +267,9 @@ class AppleMusicCanvasProvider(
 
         var reply = http.exec(buildReq(token))
         if ((reply.code == 401 || reply.code == 403) && developerToken().isNullOrBlank()) {
-            val refreshed = refreshPublicToken()
+            val refreshed = tokenLock.withLock {
+                livePublicToken?.takeIf { it != token && !isJwtExpired(it) } ?: refreshPublicToken()
+            }
             if (!refreshed.isNullOrBlank() && refreshed != token) {
                 reply = http.exec(buildReq(refreshed))
             }

@@ -1330,6 +1330,8 @@ class MusicPlaybackService : MediaSessionService() {
         private fun describeFormat(f: Format): String {
             val mime = f.sampleMimeType.orEmpty().lowercase(Locale.US)
             val codec = when {
+                mime.contains("eac3-joc") -> "DOLBY ATMOS"
+                mime.contains("eac3") || mime.contains("ec-3") -> "E-AC-3"
                 mime.contains("flac") -> "FLAC"
                 mime.contains("alac") -> "ALAC"
                 mime.contains("mp4a") || mime.contains("aac") -> "AAC"

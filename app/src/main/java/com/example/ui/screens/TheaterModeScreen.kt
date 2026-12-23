@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.mxMarquee
+import com.example.data.model.displayArtists
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -34,6 +36,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -157,7 +167,9 @@ fun TheaterModeScreen(
     sourceLabel: String? = null,
     onMore: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
-    onOpenDevices: () -> Unit = {}
+    onOpenDevices: () -> Unit = {},
+    isLiked: Boolean = false,
+    onToggleLike: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -314,7 +326,9 @@ fun TheaterModeScreen(
             onMore = { tick(); onMore() },
             onOpenQueue = { tick(); onOpenQueue() },
             onOpenDevices = { tick(); onOpenDevices() },
-            onExit = { tick(); onExit() }
+            onExit = { tick(); onExit() },
+            isLiked = isLiked,
+            onToggleLike = { tick(); onToggleLike() }
         )
     }
 }
@@ -343,7 +357,9 @@ private fun GlassTheaterStage(
     onMore: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenDevices: () -> Unit,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    isLiked: Boolean = false,
+    onToggleLike: () -> Unit = {}
 ) {
     var showLyrics by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val chrome by androidx.compose.animation.core.animateFloatAsState(
@@ -358,6 +374,32 @@ private fun GlassTheaterStage(
         }
     }
     var dragAccum by remember { mutableFloatStateOf(0f) }
+
+    if (showLyrics) {
+        AppleLandscapeLyricsStage(
+            track = track,
+            artworkUrl = artworkUrl,
+            playbackState = playbackState,
+            livePlayback = livePlayback,
+            userSettings = userSettings,
+            accentColor = accentColor,
+            flowColor = flowColor,
+            chrome = chrome,
+            inertWhenHidden = inertWhenHidden,
+            isLiked = isLiked,
+            onToggleLike = onToggleLike,
+            onTogglePlayPause = onTogglePlayPause,
+            onSeekTo = onSeekTo,
+            onSkipNext = onSkipNext,
+            onSkipPrevious = onSkipPrevious,
+            onMore = onMore,
+            onOpenQueue = onOpenQueue,
+            onOpenDevices = onOpenDevices,
+            onExit = onExit,
+            onShowPlayer = { showLyrics = false }
+        )
+        return
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -434,113 +476,400 @@ private fun GlassTheaterStage(
                 }
             }
 
-            // RIGHT: info + controls, or the full lyrics
-            if (showLyrics) {
-                Box(modifier = Modifier.weight(0.58f).fillMaxHeight()) {
-                    TheaterLyricsContent(
-                        lyricsState = playbackState.lyricsState,
-                        positionMs = playbackState.positionMs,
+            // RIGHT: info + controls (the lyrics have their own full-screen landscape layout, AppleLandscapeLyricsStage)
+            Column(
+                modifier = Modifier.weight(0.58f).fillMaxHeight(),
+                verticalArrangement = Arrangement.Center
+            ) {
+                if (!sourceLabel.isNullOrBlank()) {
+                    Text(
+                        text = "Playing from $sourceLabel",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = Color.White.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).mxMarquee()
+                    )
+                    if (track.isExplicit) {
+                        com.example.ui.components.ExplicitBadge(
+                            size = 14.dp, fontSize = 8.5.sp,
+                            containerColor = Color.White.copy(alpha = 0.12f),
+                            contentColor = Color.White.copy(alpha = 0.85f)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            // graphicsLayer first: the circle fades with the icon instead of staying behind as a dark dot
+                            .graphicsLayer { alpha = chrome }
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.22f))
+                            .then(inertWhenHidden)
+                            .clickable(role = Role.Button, onClick = onMore),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.MoreHoriz, "More", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Text(
+                    text = displayArtists(track.artist),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                    color = Color.White.copy(alpha = 0.58f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
+                )
+                Spacer(Modifier.height(10.dp))
+                TheaterLyricLine(
+                    lyricsState = playbackState.lyricsState,
+                    fallbackPositionMs = playbackState.positionMs,
+                    livePlayback = livePlayback,
+                    offsetMs = userSettings.lyricsOffsetMs,
+                    chrome = chrome,
+                    onOpen = { showLyrics = true }
+                )
+                Spacer(Modifier.height(6.dp))
+                Column(modifier = Modifier.graphicsLayer { alpha = chrome }.then(inertWhenHidden)) {
+                    TheaterSeekSection(
+                        trackId = track.videoId,
+                        fallbackPositionMs = playbackState.positionMs,
                         durationMs = playbackState.durationMs,
-                        isPlaying = playbackState.isPlaying && !playbackState.isBuffering,
-                        playbackRate = userSettings.playbackSpeed,
-                        accentColor = accentColor,
-                        flowColor = flowColor,
-                        userSettings = userSettings,
                         livePlayback = livePlayback,
-                        onSeek = { lyricMs -> onSeekTo((lyricMs - userSettings.lyricsOffsetMs).coerceAtLeast(0L)) }
+                        onSeekTo = onSeekTo
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(34.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.IconButton(onClick = onSkipPrevious, modifier = Modifier.size(52.dp)) {
+                            Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(38.dp))
+                        }
+                        androidx.compose.material3.IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(60.dp)) {
+                            Icon(
+                                if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                if (playbackState.isPlaying) "Pause" else "Play",
+                                tint = Color.White, modifier = Modifier.size(46.dp)
+                            )
+                        }
+                        androidx.compose.material3.IconButton(onClick = onSkipNext, modifier = Modifier.size(52.dp)) {
+                            Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(38.dp))
+                        }
+                    }
+                    TheaterVolumeRow()
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Landscape lyrics, laid out like Apple Music on a phone held sideways: the cover is a square edge to edge on the left
+ * (top, left and bottom edges of the screen) and its right side melts into the fluid backdrop; on the right the title and
+ * artist with the favourite star and the "..." button, then the lyrics, large, with the blur growing away from the line
+ * being sung and fading out at the top and bottom. Seek bar, transport and the lyrics / devices / queue buttons sit over
+ * the bottom of the cover and fade out after a few seconds without touch (they are inert while hidden).
+ */
+/** Opaque for the first 40% of the cover, then a smoothstep ramp to transparent at its right edge. */
+private val coverFadeStops: Array<Pair<Float, Color>> = Array(13) { i ->
+    val u = i / 12f
+    val x = 0.40f + 0.60f * u
+    val eased = u * u * (3f - 2f * u)
+    x to Color.Black.copy(alpha = 1f - eased)
+}
+
+@Composable
+private fun AppleLandscapeLyricsStage(
+    track: TrackItem,
+    artworkUrl: String,
+    playbackState: PlaybackState,
+    livePlayback: StateFlow<PlaybackState>?,
+    userSettings: UserSettings,
+    accentColor: Color,
+    flowColor: Color,
+    chrome: Float,
+    inertWhenHidden: Modifier,
+    isLiked: Boolean,
+    onToggleLike: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onMore: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenDevices: () -> Unit,
+    onExit: () -> Unit,
+    onShowPlayer: () -> Unit
+) {
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // a square as tall as the screen, but never more than just over half of it
+        val artW = minOf(maxHeight, maxWidth * 0.52f)
+
+        // BLEED: the cover's own colours carry on across the lyrics panel, so the sharp cover melts into the lyrics instead of
+        // ending at an edge. It is the same artwork decoded tiny (so it is smooth on every Android version, no blur needed),
+        // stretched over the whole stage, strongest next to the cover and fading out to the right, with a soft scrim so the
+        // lyrics stay readable.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val edge = (artW.toPx() / size.width).coerceIn(0.2f, 0.9f)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Black,
+                            edge to Color.Black.copy(alpha = 0.86f),
+                            edge + (1f - edge) * 0.5f to Color.Black.copy(alpha = 0.46f),
+                            1f to Color.Black.copy(alpha = 0.26f)
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Transparent,
+                            edge to Color.Black.copy(alpha = 0.10f),
+                            1f to Color.Black.copy(alpha = 0.34f)
+                        )
                     )
                 }
-            } else {
-                Column(
-                    modifier = Modifier.weight(0.58f).fillMaxHeight(),
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    if (!sourceLabel.isNullOrBlank()) {
-                        Text(
-                            text = "Playing from $sourceLabel",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = Color.White.copy(alpha = 0.82f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+        ) {
+            com.example.ui.components.ArtworkImage(
+                url = artworkUrl,
+                contentDescription = "",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.25f
+                        scaleY = 1.25f
+                        alpha = 0.92f
+                    },
+                shape = RectangleShape,
+                decodeSizePx = 48
+            )
+        }
+
+        // LEFT: cover, edge to edge. The cover and the scrim under the controls share one mask that fades the right edge.
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .width(artW)
+                .fillMaxHeight()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        // eased (smoothstep) fade over the outer 60% of the cover: no visible seam where it meets the lyrics
+                        brush = Brush.horizontalGradient(*coverFadeStops),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+        ) {
+            com.example.ui.components.ArtworkImage(
+                url = artworkUrl,
+                contentDescription = track.title,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(track.videoId) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragAccum = 0f },
+                            onHorizontalDrag = { _, d -> dragAccum += d },
+                            onDragEnd = {
+                                when {
+                                    dragAccum < -90f -> onSkipNext()
+                                    dragAccum > 90f -> onSkipPrevious()
+                                }
+                                dragAccum = 0f
+                            },
+                            onDragCancel = { dragAccum = 0f }
                         )
-                        Spacer(Modifier.height(3.dp))
+                    },
+                shape = RectangleShape,
+                decodeSizePx = 1080
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(190.dp)
+                    .graphicsLayer { alpha = chrome }
+                    .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.62f)))
+            )
+        }
+
+        // LEFT, over the cover: seek bar, transport, lyrics / devices / queue
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .width(artW)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start))
+                .padding(start = 20.dp, end = 26.dp, bottom = 10.dp)
+                .graphicsLayer { alpha = chrome }
+                .then(inertWhenHidden)
+        ) {
+            TheaterSeekSection(
+                trackId = track.videoId,
+                fallbackPositionMs = playbackState.positionMs,
+                durationMs = playbackState.durationMs,
+                livePlayback = livePlayback,
+                onSeekTo = onSeekTo
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(30.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                androidx.compose.material3.IconButton(onClick = onSkipPrevious, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+                androidx.compose.material3.IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(56.dp)) {
+                    Icon(
+                        if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        if (playbackState.isPlaying) "Pause" else "Play",
+                        tint = Color.White, modifier = Modifier.size(42.dp)
+                    )
+                }
+                androidx.compose.material3.IconButton(onClick = onSkipNext, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                androidx.compose.material3.IconButton(onClick = onShowPlayer) {
+                    Icon(Icons.Outlined.Lyrics, "Back to player", tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+                androidx.compose.material3.IconButton(onClick = onOpenDevices) {
+                    Icon(Icons.Rounded.Devices, "Devices", tint = Color.White.copy(alpha = 0.78f), modifier = Modifier.size(22.dp))
+                }
+                androidx.compose.material3.IconButton(onClick = onOpenQueue) {
+                    Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = Color.White.copy(alpha = 0.78f), modifier = Modifier.size(22.dp))
+                }
+            }
+        }
+
+        // RIGHT: lyrics under the header
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .width(maxWidth - artW + 8.dp)
+                .fillMaxHeight()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+                    .padding(start = 6.dp, end = 22.dp, top = 62.dp)
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Transparent, 0.10f to Color.Black, 0.78f to Color.Black, 1f to Color.Transparent
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
                     }
+            ) {
+                TheaterLyricsContent(
+                    lyricsState = playbackState.lyricsState,
+                    positionMs = playbackState.positionMs,
+                    durationMs = playbackState.durationMs,
+                    isPlaying = playbackState.isPlaying && !playbackState.isBuffering,
+                    playbackRate = userSettings.playbackSpeed,
+                    accentColor = accentColor,
+                    flowColor = flowColor,
+                    userSettings = userSettings,
+                    livePlayback = livePlayback,
+                    minFontDp = 24f,
+                    maxFontDp = 30f,
+                    anchorFraction = 0.32f,
+                    keepPrevLine = false,
+                    bottomPaddingFraction = 0.5f,
+                    onSeek = { lyricMs -> onSeekTo((lyricMs - userSettings.lyricsOffsetMs).coerceAtLeast(0L)) }
+                )
+            }
+
+            // drag handle: tap it to leave
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .size(width = 60.dp, height = 22.dp)
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { onExit() },
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Box(Modifier.padding(top = 7.dp).size(width = 38.dp, height = 4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.55f)))
+            }
+
+            // title + artist, favourite star and "..."
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+                    .padding(start = 10.dp, end = 22.dp, top = 22.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = track.title,
-                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).basicMarquee()
+                            modifier = Modifier.weight(1f, fill = false).mxMarquee()
                         )
                         if (track.isExplicit) {
+                            Spacer(Modifier.width(6.dp))
                             com.example.ui.components.ExplicitBadge(
                                 size = 14.dp, fontSize = 8.5.sp,
                                 containerColor = Color.White.copy(alpha = 0.12f),
                                 contentColor = Color.White.copy(alpha = 0.85f)
                             )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Box(
-                            modifier = Modifier
-                                // graphicsLayer first: the circle fades with the icon instead of staying behind as a dark dot
-                                .graphicsLayer { alpha = chrome }
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.22f))
-                                .then(inertWhenHidden)
-                                .clickable(role = Role.Button, onClick = onMore),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.MoreHoriz, "More", tint = Color.White, modifier = Modifier.size(18.dp))
                         }
                     }
                     Text(
-                        text = track.artist,
+                        text = displayArtists(track.artist),
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
                         color = Color.White.copy(alpha = 0.58f),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                     )
-                    Spacer(Modifier.height(10.dp))
-                    TheaterLyricLine(
-                        lyricsState = playbackState.lyricsState,
-                        fallbackPositionMs = playbackState.positionMs,
-                        livePlayback = livePlayback,
-                        offsetMs = userSettings.lyricsOffsetMs,
-                        chrome = chrome,
-                        onOpen = { showLyrics = true }
+                }
+                Row(
+                    modifier = Modifier.graphicsLayer { alpha = chrome }.then(inertWhenHidden),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        if (isLiked) "Remove from favourites" else "Add to favourites",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onToggleLike)
                     )
-                    Spacer(Modifier.height(6.dp))
-                    Column(modifier = Modifier.graphicsLayer { alpha = chrome }.then(inertWhenHidden)) {
-                        TheaterSeekSection(
-                            trackId = track.videoId,
-                            fallbackPositionMs = playbackState.positionMs,
-                            durationMs = playbackState.durationMs,
-                            livePlayback = livePlayback,
-                            onSeekTo = onSeekTo
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(34.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            androidx.compose.material3.IconButton(onClick = onSkipPrevious, modifier = Modifier.size(52.dp)) {
-                                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(38.dp))
-                            }
-                            androidx.compose.material3.IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(60.dp)) {
-                                Icon(
-                                    if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    if (playbackState.isPlaying) "Pause" else "Play",
-                                    tint = Color.White, modifier = Modifier.size(46.dp)
-                                )
-                            }
-                            androidx.compose.material3.IconButton(onClick = onSkipNext, modifier = Modifier.size(52.dp)) {
-                                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(38.dp))
-                            }
-                        }
-                        TheaterVolumeRow()
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.22f))
+                            .clickable(role = Role.Button, onClick = onMore),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.MoreHoriz, "More", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -804,6 +1133,9 @@ private fun TheaterLyricsContent(
     livePlayback: StateFlow<PlaybackState>? = null,
     minFontDp: Float = 20f,
     maxFontDp: Float = 25.5f,
+    anchorFraction: Float = 0.24f,
+    keepPrevLine: Boolean = false,
+    bottomPaddingFraction: Float = 0.48f,
     onSeek: (Long) -> Unit
 ) {
     val context = LocalContext.current
@@ -868,8 +1200,9 @@ private fun TheaterLyricsContent(
                     minFontDp = minFontDp,
                     maxFontDp = maxFontDp,
                     sidePaddingDp = 0f,
-                    anchorFraction = 0.24f,
-                    bottomPaddingFraction = 0.48f,
+                    anchorFraction = anchorFraction,
+                    keepPrevLine = keepPrevLine,
+                    bottomPaddingFraction = bottomPaddingFraction,
                     depthBlurPerLine = 1.6f,
                     maxBlurLines = 4,
                     fadeWithDistance = true,

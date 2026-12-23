@@ -1,9 +1,10 @@
 package com.example.ui.components
 
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -150,7 +151,7 @@ fun MxChip(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
             ),
             color = fg,
-            maxLines = 1
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
@@ -197,7 +198,7 @@ fun MxPillButton(
             text = label,
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp),
             color = fg,
-            maxLines = 1
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
@@ -232,7 +233,7 @@ fun MxPillAction(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
             color = Mx.accentText,
-            maxLines = 1
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
@@ -257,7 +258,7 @@ fun MxSectionHeader(
                 style = MaterialTheme.typography.headlineSmall,
                 color = Mx.ink,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
             if (subtitle.isNotBlank()) {
                 Text(
@@ -265,7 +266,7 @@ fun MxSectionHeader(
                     style = MaterialTheme.typography.bodySmall,
                     color = Mx.mist,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                 )
             }
         }
@@ -294,7 +295,7 @@ fun MxIconBadge(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (tint == MaterialTheme.colorScheme.primary) Color.White.copy(alpha = 0.95f) else tint,
+            tint = if (tint == MaterialTheme.colorScheme.primary) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.95f) else tint,
             modifier = Modifier.size(size * 0.5f)
         )
     }

@@ -59,9 +59,16 @@ class ManifestExposureTest {
     fun exportedComponentsAreExactlyTheKnownEntryPoints() {
         val exported = components().filter { it.exported == "true" }.map { it.name }.toSet()
         // Each entry is exported for a reason: launcher / deep links, Media3 session clients, the media-button
-        // broadcast from the system, and the wallpaper service (protected by BIND_WALLPAPER below).
+        // broadcast from the system, the wallpaper service (protected by BIND_WALLPAPER below), and the launcher
+        // activity-aliases behind Settings > Appearance > App logo (exactly one is enabled; each needs exported=true
+        // for its LAUNCHER intent filter).
         val expected = setOf(
             ".MainActivity",
+            ".LauncherMixtape",
+            ".LauncherStatic",
+            ".LauncherMercury",
+            ".LauncherPrism",
+            ".LauncherNitrous",
             ".player.MusicPlaybackService",
             "androidx.media3.session.MediaButtonReceiver",
             ".wallpaper.MixtapeLiveWallpaperService"

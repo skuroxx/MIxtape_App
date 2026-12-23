@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import com.example.ui.theme.playerInk
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.composed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.core.animateDpAsState
@@ -153,8 +155,8 @@ fun YtSeekBar(
     onPreview: (Float) -> Unit,
     onFinished: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    activeColor: Color = Color.White,
-    inactiveColor: Color = Color.White.copy(alpha = 0.26f),
+    activeColor: Color = playerInk,
+    inactiveColor: Color = playerInk.copy(alpha = 0.26f),
     enabled: Boolean = true,
     onCancel: () -> Unit = {},
     contentDescription: String = "Seek",
@@ -167,7 +169,9 @@ fun YtSeekBar(
     /** Optional draw-phase fraction provider so 100ms playback ticks never recompose the seek bar. */
     fractionProvider: (() -> Float)? = null,
     /** Radius of a small round handle that stays visible at rest (0 = none, the YT Music look). */
-    restingThumbRadius: androidx.compose.ui.unit.Dp = 0.dp
+    restingThumbRadius: androidx.compose.ui.unit.Dp = 0.dp,
+    /** Where the crossfade into the next song begins (0..1). Drawn as a cut in the bar; null = no cut. */
+    cutFraction: Float? = null
 ) {
     val isResumed = rememberIsResumed()
     val effectiveWaveAnimating = wavy && waveAnimating && !dragging && isResumed
@@ -246,7 +250,22 @@ fun YtSeekBar(
             },
         contentAlignment = Alignment.CenterStart
     ) {
-        Canvas(Modifier.fillMaxWidth().height(SEEK_TOUCH_HEIGHT)) {
+        Canvas(
+            Modifier.fillMaxWidth().height(SEEK_TOUCH_HEIGHT)
+                // own layer, so the cut can be cleared out of the bar and shows whatever is behind it
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val cut = cutFraction ?: return@drawWithContent
+                    val gap = 4.dp.toPx()
+                    drawRect(
+                        Color.Black,
+                        topLeft = Offset(size.width * cut - gap / 2f, 0f),
+                        size = Size(gap, size.height),
+                        blendMode = androidx.compose.ui.graphics.BlendMode.Clear
+                    )
+                }
+        ) {
             val h = trackHeight.toPx()
             val currentFraction = (latestFractionProvider?.invoke() ?: latestStaticFraction).coerceIn(0f, 1f)
             val activeW = size.width * currentFraction
@@ -357,6 +376,11 @@ class QueueDragState(
             it.key != key && centre >= it.offset && centre < it.offset + it.size && canTarget(it.index)
         } ?: return
         pendingFromIndex = me.index
+        // Keep the viewport still: LazyColumn would otherwise follow the first visible key and jump
+        val first = listState.firstVisibleItemIndex
+        if (me.index == first || target.index == first) {
+            listState.requestScrollToItem(first, listState.firstVisibleItemScrollOffset)
+        }
         pendingAtMs = System.nanoTime() / 1_000_000L
         onMove(me.index, target.index)
     }

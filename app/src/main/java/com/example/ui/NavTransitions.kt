@@ -36,13 +36,13 @@ internal object NavTransitions {
     private fun NavDestination?.isTab(): Boolean = this != null &&
         (hasRoute<DiscoverRoute>() || hasRoute<LibraryRoute>() || hasRoute<SearchRoute>() || hasRoute<CreateRoute>())
 
-    /** Position of a tab in the bottom bar (Home, Library, Create, Search); -1 for anything else. */
+    /** Position of a tab in the bottom bar (Home, Search, Library), then the New playlist page; -1 for anything else. */
     private fun NavDestination?.tabOrder(): Int = when {
         this == null -> -1
         hasRoute<DiscoverRoute>() -> 0
-        hasRoute<LibraryRoute>() -> 1
-        hasRoute<CreateRoute>() -> 2
-        hasRoute<SearchRoute>() -> 3
+        hasRoute<SearchRoute>() -> 1
+        hasRoute<LibraryRoute>() -> 2
+        hasRoute<CreateRoute>() -> 3
         else -> -1
     }
 

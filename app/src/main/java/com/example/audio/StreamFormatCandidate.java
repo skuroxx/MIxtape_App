@@ -78,7 +78,11 @@ public final class StreamFormatCandidate {
     @NonNull
     public String getCodecLabel() {
         String lower = mimeType.toLowerCase(java.util.Locale.ROOT);
-        if (lower.contains("flac")) {
+        if (lower.contains("eac3-joc")) {
+            return "DOLBY ATMOS";
+        } else if (lower.contains("eac3") || lower.contains("ec-3")) {
+            return "E-AC-3";
+        } else if (lower.contains("flac")) {
             return "FLAC";
         } else if (lower.contains("wav") || lower.contains("aiff")) {
             return "WAV";
@@ -97,6 +101,15 @@ public final class StreamFormatCandidate {
     @NonNull
     public String getTechnicalBadge() {
         String codec = getCodecLabel();
+        if (codec.equals("DOLBY ATMOS")) {
+            // The addon does not report a bitrate, so none is shown rather than a guessed one.
+            String khz = sampleRateHz > 0
+                    ? (sampleRateHz % 1000 == 0
+                        ? String.format(java.util.Locale.US, "%d kHz", sampleRateHz / 1000)
+                        : String.format(java.util.Locale.US, "%.1f kHz", sampleRateHz / 1000.0))
+                    : "";
+            return "DOLBY ATMOS \u2022 E-AC-3 JOC" + (khz.isEmpty() ? "" : " \u2022 " + khz);
+        }
         if (codec.equals("FLAC") || codec.equals("WAV")) {
             String khzLossless = sampleRateHz > 0
                     ? (sampleRateHz % 1000 == 0

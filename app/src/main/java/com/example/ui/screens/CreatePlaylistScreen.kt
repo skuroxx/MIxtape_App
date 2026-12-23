@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -103,7 +105,8 @@ fun CreatePlaylistScreen(
                 LargeScreenHeader(
                     title = "Create",
                     subtitle = "Build a playlist or import one from Spotify or YouTube Music",
-                    enableAuraGlow = false
+                    enableAuraGlow = false,
+                    glassPanel = false
                 )
                 Spacer(Modifier.height(12.dp))
 
@@ -224,7 +227,7 @@ fun CreatePlaylistScreen(
                         color = Mx.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 4.dp)
+                        modifier = Modifier.padding(horizontal = 4.dp).mxMarquee()
                     )
                     Text(
                         text = "${playlist.tracks.size} songs" +

@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -202,6 +203,7 @@ fun LikeHeartButton(
     iconSize: Dp = 24.dp
 ) {
     var localBurstCount by remember(burstKey) { mutableIntStateOf(0) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val iconScale = remember(burstKey) { Animatable(1f) }
     val burstProgress = remember(burstKey) { Animatable(0f) }
     val reusablePath = remember { Path() }
@@ -212,7 +214,7 @@ fun LikeHeartButton(
         iconScale.animateTo(
             targetValue = 1f,
             animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
+                dampingRatio = Spring.DampingRatioLowBouncy,
                 stiffness = Spring.StiffnessMedium
             )
         )
@@ -223,7 +225,7 @@ fun LikeHeartButton(
         burstProgress.snapTo(0f)
         burstProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 760, easing = LinearEasing)
+            animationSpec = tween(durationMillis = 600, easing = LinearEasing)
         )
         burstProgress.snapTo(0f)
     }
@@ -233,14 +235,18 @@ fun LikeHeartButton(
         contentAlignment = Alignment.Center
     ) {
         if (burstProgress.value > 0f) {
-            Canvas(modifier = Modifier.size(iconSize * 1.9f)) {
+            // matchParentSize: the burst draws past the button without ever resizing it. A sized canvas (53 dp in a
+            // 48 dp button) made the title row grow for 600 ms, so the classic cover moved up and back down.
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val d = (iconSize * 1.9f).toPx()
+                translate((size.width - d) / 2f, (size.height - d) / 2f) {
                 val p = burstProgress.value
                 val haloAlpha = (1f - p).coerceIn(0f, 1f) * 0.55f
-                val haloRadius = (size.minDimension * 0.24f) + (size.minDimension * 0.38f * p)
+                val haloRadius = (d * 0.24f) + (d * 0.38f * p)
                 drawCircle(
                     color = likedTint.copy(alpha = haloAlpha),
                     radius = haloRadius,
-                    center = center,
+                    center = Offset(d / 2f, d / 2f),
                     style = Stroke(width = 2.dp.toPx() * (1f - p * 0.6f))
                 )
 
@@ -250,8 +256,8 @@ fun LikeHeartButton(
                     val particle = computeFlyingHeartParticleState(
                         globalProgress = p,
                         seed = seed,
-                        containerWidthPx = size.width,
-                        containerHeightPx = size.height,
+                        containerWidthPx = d,
+                        containerHeightPx = d,
                         densityScale = density,
                         riseDistancePx = risePx * seed.riseFraction,
                         spreadWidthPx = spreadPx
@@ -263,12 +269,17 @@ fun LikeHeartButton(
                         drawPath(reusablePath, color = color)
                     }
                 }
+                }
             }
         }
 
         IconButton(
             onClick = {
-                if (!isLiked) localBurstCount++
+                if (!isLiked) {
+                    localBurstCount++
+                    // one small tick when a like lands; unliking stays silent
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                }
                 onClick()
             }
         ) {

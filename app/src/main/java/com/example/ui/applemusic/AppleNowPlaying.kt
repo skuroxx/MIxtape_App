@@ -1,5 +1,8 @@
 package com.example.ui.applemusic
 
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
+import com.example.data.model.displayArtists
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -46,8 +49,8 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -179,7 +182,7 @@ private fun AlbumCard(artwork: ImageBitmap?, isPlaying: Boolean, modifier: Modif
     // Apple's card breathes in while playing and shrinks back when paused.
     val scale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.86f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 260f),
         label = "album_card_scale"
     )
     val shape = RoundedCornerShape(14.dp)
@@ -318,16 +321,16 @@ private fun TitleRow(state: AppleNowPlayingState, actions: AppleNowPlayingAction
                 badgeContentColor = Ink
             )
             Text(
-                text = if (circleButtons && !state.album.isNullOrBlank()) "${state.artist} \u2014 ${state.album}" else state.artist,
+                text = if (circleButtons && !state.album.isNullOrBlank()) "${displayArtists(state.artist)} \u2014 ${state.album}" else displayArtists(state.artist),
                 color = InkSoft,
                 fontSize = 20.sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
         }
         Spacer(Modifier.width(12.dp))
         RoundAction(
-            icon = if (state.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+            icon = if (state.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             description = if (state.isFavorite) "Remove from favourites" else "Add to favourites",
             circle = circleButtons,
             onClick = actions.onToggleFavorite
@@ -421,7 +424,7 @@ fun AppleBar(
     val latestCancel by rememberUpdatedState(onCancel)
     val barHeight by animateDpAsState(
         targetValue = if (dragging) activeHeight else restHeight,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 600f),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 600f),
         label = "apple_bar_height"
     )
     val steady = fraction.coerceIn(0f, 1f)
@@ -485,7 +488,7 @@ private fun TransportButton(icon: ImageVector, description: String, iconSize: Dp
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.86f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 500f),
         label = "transport_scale"
     )
     val glow by animateFloatAsState(if (pressed) 0.20f else 0f, tween(120), label = "transport_glow")

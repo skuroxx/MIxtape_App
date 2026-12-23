@@ -250,7 +250,7 @@ class MixtapeWidgetProvider : AppWidgetProvider() {
                 )
                 setTextViewText(
                     R.id.widget_artist,
-                    if (hasTrack) state.artist.ifBlank { context.getString(R.string.app_name) }
+                    if (hasTrack) com.example.data.model.displayArtists(state.artist).ifBlank { context.getString(R.string.app_name) }
                     else context.getString(R.string.widget_idle_subtitle)
                 )
                 setImageViewResource(

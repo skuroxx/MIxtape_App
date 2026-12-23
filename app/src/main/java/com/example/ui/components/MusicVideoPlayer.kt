@@ -67,6 +67,10 @@ fun MusicVideoPlayer(
     resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_FIT,
     /** Tallest picture to pick, in px (HLS / DASH sources only; a single progressive file has one size). */
     maxVideoHeight: Int = 1080,
+    /** True when the person picked one size: an HLS source is then held at that size instead of adapting below it. */
+    pinQuality: Boolean = false,
+    /** Added to every song position to get the video position (an intro the video has and the song does not). */
+    syncOffsetMs: Long = 0L,
     onReadyChange: (Boolean) -> Unit = {},
     onError: () -> Unit = {},
     onVideoAspectChanged: (Float) -> Unit = {}
@@ -82,7 +86,7 @@ fun MusicVideoPlayer(
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
     var lastSeekAtMs by remember(videoUrl) { mutableLongStateOf(0L) }
-    val initialPosMs = livePositionFlow?.value?.positionMs ?: positionMs
+    val initialPosMs = (livePositionFlow?.value?.positionMs ?: positionMs) + syncOffsetMs
 
     val player = remember(videoUrl) {
         val okHttp = NetworkResilience.newBuilder()
@@ -125,6 +129,7 @@ fun MusicVideoPlayer(
                 trackSelectionParameters = trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                     .setMaxVideoSize(Int.MAX_VALUE, maxVideoHeight)
+                    .setMinVideoSize(0, if (pinQuality) maxVideoHeight else 0)
                     .build()
                 setMediaItem(item)
                 if (initialPosMs > 0L) seekTo(initialPosMs)
@@ -132,9 +137,12 @@ fun MusicVideoPlayer(
             }
     }
 
-    LaunchedEffect(player, maxVideoHeight) {
+    // Picking a size must take effect on the playing video: cap it, and when one size was chosen also floor it, so the
+    // adaptive logic cannot quietly stay on a smaller picture. If no variant fits, ExoPlayer falls back to the closest.
+    LaunchedEffect(player, maxVideoHeight, pinQuality) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setMaxVideoSize(Int.MAX_VALUE, maxVideoHeight)
+            .setMinVideoSize(0, if (pinQuality) maxVideoHeight else 0)
             .build()
     }
 
@@ -180,9 +188,10 @@ fun MusicVideoPlayer(
     }
 
     // Keep video aligned when the user scrubs the seek bar or after initial buffering
-    LaunchedEffect(player, ready, livePositionFlow, positionMs) {
+    LaunchedEffect(player, ready, livePositionFlow, positionMs, syncOffsetMs) {
         if (!ready) return@LaunchedEffect
-        fun syncTo(targetMs: Long) {
+        fun syncTo(songPositionMs: Long) {
+            val targetMs = (songPositionMs + syncOffsetMs).coerceAtLeast(0L)
             val now = System.currentTimeMillis()
             if (now - lastSeekAtMs < 900L) return
             val dur = player.duration
@@ -225,6 +234,12 @@ fun MusicVideoPlayer(
 
 private val VIDEO_QUALITIES = listOf("Auto" to 1080, "1080p" to 1080, "720p" to 720, "480p" to 480, "360p" to 360, "144p" to 144)
 
+/** Tallest picture, in px, a quality label allows ("Auto" may adapt up to 1080). */
+fun videoQualityHeight(label: String): Int = VIDEO_QUALITIES.firstOrNull { it.first == label }?.second ?: 1080
+
+/** The height to look for when the source is one fixed file: "Auto" asks for 720p, which is sharp without being heavy. */
+fun videoResolveHeight(label: String): Int = if (label == "Auto") 720 else videoQualityHeight(label)
+
 /**
  * The music video with its own controls: quality picker and full screen. The controls show on tap and fade out
  * after 3 s, like the lyrics chrome.
@@ -240,9 +255,12 @@ fun MusicVideoStage(
     onReadyChange: (Boolean) -> Unit,
     onError: () -> Unit,
     onVideoAspectChanged: (Float) -> Unit,
+    /** The chosen size label ("Auto", "1080p", ...). Held by the caller, which re-resolves a fixed-size source on change. */
+    quality: String,
+    onQualityChange: (String) -> Unit,
+    syncOffsetMs: Long = 0L,
     modifier: Modifier = Modifier
 ) {
-    var quality by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("Auto") }
     var menuOpen by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var wake by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -262,7 +280,9 @@ fun MusicVideoStage(
             isMusicPlaying = isMusicPlaying,
             positionMs = positionMs,
             livePositionFlow = livePlayback,
-            maxVideoHeight = VIDEO_QUALITIES.firstOrNull { it.first == quality }?.second ?: 1080,
+            maxVideoHeight = videoQualityHeight(quality),
+            pinQuality = quality != "Auto",
+            syncOffsetMs = syncOffsetMs,
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
             onReadyChange = onReadyChange,
             onError = onError,
@@ -295,7 +315,7 @@ fun MusicVideoStage(
                         VIDEO_QUALITIES.forEach { (label, _) ->
                             androidx.compose.material3.DropdownMenuItem(
                                 text = { androidx.compose.material3.Text(label) },
-                                onClick = { quality = label; menuOpen = false },
+                                onClick = { onQualityChange(label); menuOpen = false },
                                 trailingIcon = {
                                     if (label == quality) androidx.compose.material3.Icon(
                                         androidx.compose.material.icons.Icons.Rounded.Check, null

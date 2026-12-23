@@ -39,7 +39,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.Calendar
@@ -72,10 +74,19 @@ class InnerTubeRepository(
     private val preferencesRepository: PreferencesRepository
 ) {
     private val musicApi = InnerTubeMusicApi(context.applicationContext)
+    private val appCacheDir: java.io.File = context.applicationContext.cacheDir
     val categorySearchService = com.example.data.search.InnerTubeCategorySearchService(musicApi)
     // YouTube Music only: InnerTubeX is the single stream engine. No third-party / user-server sources.
     private val moduleManager = ModuleManager(musicApi)
     private val playbackResolver = ModulePlaybackResolver(moduleManager)
+    // Optional Dolby Atmos upgrade. Sits next to the module pipeline, never inside it (see AtmosProvider).
+    private val atmosProvider = com.example.data.atmos.AtmosProvider()
+
+    /** Null = Atmos is off or not configured. Emits only when the effective config changes. */
+    val atmosConfig: Flow<com.example.data.atmos.AtmosConfig?> = preferencesRepository.userSettings
+        .map { com.example.data.atmos.AtmosConfig.from(it.atmosEnabled, it.atmosAddonUrl) }
+        .distinctUntilChanged()
+        .onEach { atmosProvider.reset() }
     val multiSourceLyricsProvider = com.example.lyrics.provider.MultiSourceLyricsProvider(
         musicApi.httpClient,
         spotifyLyrics = { title, artist, album, durationSeconds ->
@@ -96,7 +107,18 @@ class InnerTubeRepository(
         playbackResolver.prewarm()
     }
 
+    /**
+     * An Atmos stream failed to play. [hard] = the device could not decode / render it, so Atmos stops being offered
+     * for this track; otherwise the addon is asked again once (expired URL, stall).
+     */
+    fun reportAtmosFailure(videoId: String, hard: Boolean) = atmosProvider.reportFailure(videoId, hard)
+
     fun reportPlaybackFailure(videoId: String, profileId: String?, moduleId: String? = null, httpStatus: Int? = null) {
+        // An Atmos stream is not a YouTube stream: nothing to cool down or invalidate on the YouTube side.
+        if (moduleId == com.example.data.atmos.AtmosProvider.MODULE_ID) {
+            reportAtmosFailure(videoId, hard = false)
+            return
+        }
         // If a regular-YouTube substitute is what is playing, the dead stream belongs to ITS id: cool the client
         // and drop caches for that id, and never pick that substitute again.
         val substitute = fallbackResolver.markSubstituteFailed(videoId)
@@ -114,6 +136,7 @@ class InnerTubeRepository(
     /** The device changed network: every resolved stream URL (bound to the old IP) is stale. */
     fun invalidateAllStreams() {
         playbackResolver.invalidateAll()
+        atmosProvider.invalidateAll()
         musicApi.clearProfileTrust()
     }
 
@@ -139,8 +162,17 @@ class InnerTubeRepository(
         forceRefresh: Boolean = false,
         trackTitle: String = "",
         trackArtist: String = "",
-        trackDurationSec: Int = 0
+        trackDurationSec: Int = 0,
+        /**
+         * Non-null only for real playback (never downloads or offline caching: a DASH manifest cannot be saved as a
+         * file). The Atmos provider is asked first; any miss or failure falls straight through to the normal pipeline.
+         */
+        atmos: com.example.data.atmos.AtmosConfig? = null
     ): Result<ResolvedAudioStream> = withContext(Dispatchers.IO) {
+        if (atmos != null) {
+            val upgraded = atmosProvider.resolve(videoId, atmos, forceRefresh)
+            if (upgraded != null) return@withContext Result.success(upgraded)
+        }
         val resolveById: suspend (String) -> Result<ResolvedAudioStream> = { id ->
             playbackResolver.resolvePlaybackStream(id, profile, forceRefresh)
         }
@@ -1022,7 +1054,10 @@ class InnerTubeRepository(
         val url: String,
         val resolvedVideoId: String,
         val isAlternateVideo: Boolean
-    )
+    ) {
+        /** HLS: the player picks / pins the picture size itself. Anything else is one file of one fixed size. */
+        val isAdaptive: Boolean get() = url.contains(".m3u8", ignoreCase = true)
+    }
 
     private class CachedVideo(val source: MusicVideoSource, val atMs: Long)
 
@@ -1042,14 +1077,23 @@ class InnerTubeRepository(
      *  3. Otherwise the track's own video - only when YouTube Music confirms it is a real video, never an Art Track (a still cover pretending
      *     to be a video): the player then says no music video exists.
      */
-    suspend fun resolveMusicVideo(track: TrackItem): Result<MusicVideoSource> = withContext(Dispatchers.IO) {
+    /**
+     * [maxHeight] is the tallest picture wanted, in px. It only changes the result for a source that is one fixed
+     * file; an HLS source holds every size, so one cached HLS result serves every quality choice.
+     */
+    suspend fun resolveMusicVideo(track: TrackItem, maxHeight: Int = 720): Result<MusicVideoSource> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        musicVideoCache[track.videoId]?.let { c ->
-            if (now - c.atMs < VIDEO_CACHE_TTL_MS) return@withContext Result.success(c.source)
-            musicVideoCache.remove(track.videoId)
+        for (key in listOf("${track.videoId}@hls", "${track.videoId}@$maxHeight")) {
+            musicVideoCache[key]?.let { c ->
+                if (now - c.atMs < VIDEO_CACHE_TTL_MS) return@withContext Result.success(c.source)
+                musicVideoCache.remove(key)
+            }
         }
         runCatchingCancellable {
-            fun remember(src: MusicVideoSource) = src.also { musicVideoCache[track.videoId] = CachedVideo(it, System.currentTimeMillis()) }
+            fun remember(src: MusicVideoSource) = src.also {
+                val key = if (it.isAdaptive) "${track.videoId}@hls" else "${track.videoId}@$maxHeight"
+                musicVideoCache[key] = CachedVideo(it, System.currentTimeMillis())
+            }
 
             // 1. official counterpart
             val decision = runCatchingCancellable {
@@ -1057,7 +1101,7 @@ class InnerTubeRepository(
             }.getOrNull()
             // An own id whose type is unknown may be a square Art Track: try the search first, own video stays the last resort (3).
             decision?.videoId?.takeUnless { it == track.videoId && decision.ownType == null }?.let { id ->
-                musicApi.resolveVideoStreamUrl(id)?.let { resolved ->
+                musicApi.resolveVideoStreamUrl(id, maxHeight)?.let { resolved ->
                     return@runCatchingCancellable remember(MusicVideoSource(resolved.first, id, id != track.videoId))
                 }
             }
@@ -1086,7 +1130,7 @@ class InnerTubeRepository(
             } else emptyList()
             com.example.security.SafeLog.w("MusicVideo", "resolve ${track.videoId}: ownType=${decision?.ownType} counterpart=${decision?.videoId} searchHits=${candidates.map { it.videoId }}")
             for (cand in candidates) {
-                musicApi.resolveVideoStreamUrl(cand.videoId)?.let { resolved ->
+                musicApi.resolveVideoStreamUrl(cand.videoId, maxHeight)?.let { resolved ->
                     return@runCatchingCancellable remember(MusicVideoSource(resolved.first, cand.videoId, cand.videoId != track.videoId))
                 }
             }
@@ -1094,14 +1138,40 @@ class InnerTubeRepository(
             // 3. the track's own video, unless it is only a still cover
             // only a video YouTube Music confirms as a real video: an unconfirmed own id is usually the square Topic art track
             if (decision?.ownType !in setOf(MusicVideoCounterpart.OMV, MusicVideoCounterpart.UGC, MusicVideoCounterpart.OFFICIAL_SOURCE)) error("No music video found for \"${track.title}\"")
-            val direct = musicApi.resolveVideoStreamUrl(track.videoId)
+            val direct = musicApi.resolveVideoStreamUrl(track.videoId, maxHeight)
                 ?: error("No music video stream found for \"${track.title}\"")
             remember(MusicVideoSource(direct.first, track.videoId, false))
         }
     }
 
+    private val videoOffsetCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * How far ahead of the song the music video is, in ms (add it to a song position to get the video position), or
+     * null when it could not be measured reliably. The official video of the same recording is the usual case: it
+     * often opens with an intro. Measured once per song/video pair, then remembered. A video that is the track's own
+     * stream needs no correction. Never throws: no result just means no correction.
+     */
+    suspend fun measureMusicVideoOffsetMs(track: TrackItem, source: MusicVideoSource): Long? = withContext(Dispatchers.IO) {
+        if (source.resolvedVideoId == track.videoId) return@withContext 0L
+        val key = "${track.videoId}|${source.resolvedVideoId}"
+        videoOffsetCache[key]?.let { return@withContext it }
+        runCatchingCancellable {
+            val songAudio = musicApi.resolveAlignmentAudio(track.videoId) ?: return@runCatchingCancellable null
+            val videoAudio = musicApi.resolveAlignmentAudio(source.resolvedVideoId) ?: return@runCatchingCancellable null
+            com.example.data.video.MusicVideoAligner(com.example.net.NetworkResilience.newBuilder().build(), appCacheDir)
+                .measureOffsetMs(
+                    com.example.data.video.AlignmentSource(songAudio.url, songAudio.headers, songAudio.bitrateBps),
+                    com.example.data.video.AlignmentSource(videoAudio.url, videoAudio.headers, videoAudio.bitrateBps)
+                )
+        }.getOrNull()?.also { videoOffsetCache[key] = it }
+    }
+
     fun observeLikedTracks(): Flow<List<TrackItem>> =
         musicDao.observeLikedTracks().map { list -> list.map { it.toTrackItem() } }
+
+    /** Liked songs with their dates and play counts, for the smart playlists. */
+    fun observeLikedEntities(): Flow<List<CachedTrackEntity>> = musicDao.observeLikedTracks()
 
     fun observeLikedIds(): Flow<Set<String>> =
         musicDao.observeLikedIds().map { it.toSet() }

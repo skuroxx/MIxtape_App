@@ -11,6 +11,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Restore
@@ -44,6 +45,7 @@ import com.example.audio.eq.withEqProfile
 import com.example.data.model.UserSettings
 import com.example.player.SoundEngine
 import com.example.player.dsp.EqPipeline
+import com.example.player.OutputSelection
 import com.example.player.dsp.OutputRouter
 import com.example.ui.theme.Mx
 import kotlin.math.roundToInt
@@ -62,6 +64,7 @@ fun SoundEqSettingsScreen(
     LaunchedEffect(Unit) { OutputRouter.start(context) }
     val detected by OutputRouter.kind.collectAsState()
     val deviceNames by OutputRouter.deviceNames.collectAsState()
+    val route by OutputRouter.route.collectAsState()
     val latest by rememberUpdatedState(settings)
     val update by rememberUpdatedState(onUpdateSettings)
 
@@ -107,14 +110,17 @@ fun SoundEqSettingsScreen(
         )
     }
 
+    val settingsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    SettingsFocusEffect(settingsListState)
     SettingSubscreenScaffold(title = "Sound & EQ", onBack = onBack) { paddingValues ->
         LazyColumn(
+            state = settingsListState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             // ------------------------------------------------------------------ original quality
             item { SettingCategoryHeader(title = "Audio mode") }
@@ -160,6 +166,48 @@ fun SoundEqSettingsScreen(
                         modifier = Modifier.padding(horizontal = 8.dp)
                     )
                 }
+            }
+
+            // ------------------------------------------------------------------ output device
+            item { SettingCategoryHeader(title = "Output device") }
+            item {
+                val outputs = route.connected.filter { it.selectable && it.key.isNotBlank() }.distinctBy { it.key }
+                val byKey = outputs.associateBy { it.key }
+                val options = listOf("") + outputs.map { it.key }
+                val saved = settings.preferredOutputKey
+                val selected = if (saved in options) saved else ""
+                SettingDropdownRow(
+                    title = "Play through",
+                    description = when {
+                        saved.isNotBlank() && saved !in options ->
+                            "Your chosen output isn't connected, so Android is choosing for now"
+                        selected.isNotBlank() -> "Music is sent to this output while it is connected"
+                        else -> "Android picks the output: your headphones or speaker, whatever is connected"
+                    },
+                    leadingIcon = Icons.Default.Headphones,
+                    options = options,
+                    selected = selected,
+                    optionLabel = { key -> if (key.isEmpty()) "Automatic" else byKey[key]?.name ?: "Output" },
+                    optionSubtitle = { key ->
+                        if (key.isEmpty()) "Let Android choose" else byKey[key]?.let { OutputSelection.typeLabel(it.type) }
+                    },
+                    onSelect = { update(latest.copy(preferredOutputKey = it)) }
+                )
+            }
+            item {
+                SettingRow(
+                    title = "Connect a device",
+                    description = "Pair a Bluetooth speaker or headphones in Android's settings; it shows up above once connected",
+                    leadingIcon = Icons.Default.Bluetooth,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                )
             }
 
             // ------------------------------------------------------------------ output profiles
@@ -215,8 +263,7 @@ fun SoundEqSettingsScreen(
             }
             item {
                 Text(
-                    "The shared settings are only a fallback for outputs without their own settings. Changing them never " +
-                        "overwrites an output's own settings, and an output's own settings never change the shared ones.",
+                    "Shared settings apply to every output until you customize one. Each output's own settings stay separate from them.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Mx.mist,
                     modifier = Modifier.padding(horizontal = 8.dp)
@@ -286,6 +333,7 @@ fun SoundEqSettingsScreen(
                             ?: "Shape the sound with a preset curve. Works with every format, Opus and AAC included.",
                         leadingIcon = Icons.Default.Equalizer,
                         enabled = !direct,
+                        disabledReason = "Turn off Original quality, Bit-perfect DAC or Pure Direct in Sound & EQ first.",
                         checked = profile.eqEnabled,
                         onCheckedChange = { on -> edit { it.copy(eqEnabled = on) } }
                     )
@@ -300,7 +348,10 @@ fun SoundEqSettingsScreen(
                         selected = profile.eqPreset.takeIf { it in presets } ?: presets.first(),
                         optionLabel = { it },
                         onSelect = { p -> edit { it.copy(eqPreset = p, eqEnabled = true) } },
-                        enabled = !direct
+                        // greyed out while the equalizer is off, so it is clear the preset does nothing yet
+                        enabled = !direct && profile.eqEnabled,
+                        disabledReason = if (direct) "Turn off Original quality, Bit-perfect DAC or Pure Direct in Sound & EQ first."
+                        else "Turn on the Equalizer first."
                     )
                 }
                 item {
@@ -313,39 +364,47 @@ fun SoundEqSettingsScreen(
                         steps = 23,
                         valueLabel = { String.format(java.util.Locale.US, "%+.0f dB", it) },
                         onValueChangeFinished = { v -> edit { it.copy(preampDb = v.roundToInt().toFloat()) } },
-                        enabled = !direct
+                        enabled = !direct,
+                        disabledReason = "Turn off Original quality, Bit-perfect DAC or Pure Direct in Sound & EQ first."
                     )
                 }
 
-                // -------------------------------------------------------------- AutoEq
-                item { SettingCategoryHeader(title = "Headphone correction (AutoEq)") }
-                item { AutoEqPanel(profile = profile, direct = direct, edit = { t -> edit(t) }, bypass = modes) }
+                // -------------------------------------------------------------- AutoEq (advanced)
+                if (settings.showAdvancedSettings) {
+                    item { SettingCategoryHeader(title = "Headphone correction (AutoEq)") }
+                    item { AutoEqPanel(profile = profile, direct = direct, edit = { t -> edit(t) }, bypass = modes) }
+                }
 
                 // -------------------------------------------------------------- graph
-                item { SettingCategoryHeader(title = "Frequency response") }
-                item { EqResponseSection(profile = profile, direct = direct, bypass = modes) }
-
-                // -------------------------------------------------------------- custom EQ
-                item { SettingCategoryHeader(title = "Custom parametric EQ") }
-                item {
-                    CustomEqEditor(
-                        profile = profile,
-                        direct = direct,
-                        appliedEqText = { EqPipeline.effective(profile.resolve(), 0f, direct).toText() },
-                        edit = { t -> edit(t) },
-                        onMessage = { message = it }
-                    )
+                // With advanced settings on, the graph sits inside the AutoEq block above.
+                if (!settings.showAdvancedSettings) {
+                    item { SettingCategoryHeader(title = "Frequency response", modifier = Modifier.settingAnchor("Frequency response")) }
+                    item { EqResponseSection(profile = profile, direct = direct, bypass = modes) }
                 }
-                message?.let { m ->
+
+                // -------------------------------------------------------------- custom EQ (advanced)
+                if (settings.showAdvancedSettings) {
+                    item { SettingCategoryHeader(title = "Custom parametric EQ") }
                     item {
-                        Text(m, style = MaterialTheme.typography.bodySmall, color = Mx.mist, modifier = Modifier.padding(horizontal = 8.dp))
+                        CustomEqEditor(
+                            profile = profile,
+                            direct = direct,
+                            appliedEqText = { EqPipeline.effective(profile.resolve(), 0f, direct).toText() },
+                            edit = { t -> edit(t) },
+                            onMessage = { message = it }
+                        )
+                    }
+                    message?.let { m ->
+                        item {
+                            Text(m, style = MaterialTheme.typography.bodySmall, color = Mx.mist, modifier = Modifier.padding(horizontal = 8.dp))
+                        }
                     }
                 }
             }
 
             // ------------------------------------------------------------------ diagnostics
-            item { SettingCategoryHeader(title = "Advanced") }
-            item {
+            if (settings.showAdvancedSettings) item { SettingCategoryHeader(title = "Advanced") }
+            if (settings.showAdvancedSettings) item {
                 SettingRow(
                     title = "Audio diagnostics",
                     description = if (showDiagnostics) "Tap to hide" else "Output route, DSP state and the active signal path. Tap to show.",
@@ -353,7 +412,7 @@ fun SoundEqSettingsScreen(
                     onClick = { showDiagnostics = !showDiagnostics }
                 )
             }
-            if (showDiagnostics) {
+            if (settings.showAdvancedSettings && showDiagnostics) {
                 item { AudioDiagnosticsPanel(settings = settings) }
             }
         }

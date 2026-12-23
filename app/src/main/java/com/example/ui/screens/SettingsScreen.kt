@@ -4,7 +4,6 @@ import com.example.ui.components.rubberBand
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
 import com.example.ui.settings.SettingRow
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,23 +21,30 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Lyrics
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.BatterySaver
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Equalizer
@@ -48,7 +54,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -56,7 +61,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -65,21 +69,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ui.components.MxIconBadge
 import com.example.ui.components.GlassWeight
-import com.example.ui.components.glassControl
 import com.example.ui.components.glassCard
 import com.example.ui.components.fadeSlideInOnce
-import com.example.ui.components.pressScale
 import com.example.ui.theme.Mx
-import com.example.ui.theme.MxShape
 import com.example.ui.settings.SettingsRoute
 
 private data class SettingCategoryItem(
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
-    val route: SettingsRoute
+    val route: SettingsRoute,
+    /** Plain-language wording for Basic mode (no codec, DSP or EQ jargon); null keeps [title] / [subtitle]. */
+    val basicTitle: String? = null,
+    val basicSubtitle: String? = null
 )
 
 /** A titled group of category cards, like "Services & Add-ons" / "Playback & UI". */
@@ -96,7 +99,10 @@ fun SettingsScreen(
     updateSnapshot: com.example.update.UpdateUiSnapshot = com.example.update.UpdateUiSnapshot(
         currentVersion = com.example.BuildConfig.VERSION_NAME
     ),
-    onCheckForUpdates: () -> Unit = {}
+    onCheckForUpdates: () -> Unit = {},
+    /** Needed for the presets and the Basic / Advanced switch; without them those two blocks are not shown. */
+    settings: com.example.data.model.UserSettings? = null,
+    onUpdateSettings: ((com.example.data.model.UserSettings) -> Unit)? = null
 ) {
     var showRename by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -104,45 +110,51 @@ fun SettingsScreen(
     val sections = remember {
         listOf(
             SettingSection(
-                "Insights",
+                "Sound & Playback",
                 listOf(
                     SettingCategoryItem(
-                        "Listening Stats", "Top songs, favorite artists, listening time",
-                        Icons.AutoMirrored.Filled.TrendingUp, SettingsRoute.Stats
-                    )
-                )
-            ),
-            SettingSection(
-                "Playback & UI",
-                listOf(
-                    SettingCategoryItem(
-                        "Appearance & Visuals", "Themes, colors, artwork, lyrics",
-                        Icons.Default.Palette, SettingsRoute.Appearance
+                        "Audio & Playback", "Streaming quality, Dolby Atmos, crossfade, queue, volume",
+                        Icons.Outlined.PlayCircle, SettingsRoute.Playback,
+                        basicTitle = "Playback", basicSubtitle = "Audio quality, crossfade, queue and volume"
                     ),
                     SettingCategoryItem(
-                        "Audio & Playback", "Streaming quality, audio engine, queue, crossfade",
-                        Icons.Default.Tune, SettingsRoute.Playback
-                    ),
-                    SettingCategoryItem(
-                        "Sound & EQ", "Equalizer, AutoEq headphone correction, per-output profiles, response graph, diagnostics",
-                        Icons.Default.Equalizer, SettingsRoute.SoundEq
+                        "Sound & EQ", "Equalizer, AutoEq headphone correction, output profiles, diagnostics",
+                        Icons.Outlined.GraphicEq, SettingsRoute.SoundEq,
+                        basicTitle = "Sound", basicSubtitle = "Equalizer and presets to shape how music sounds"
                     ),
                     SettingCategoryItem(
                         "Lyrics", "Font size, time offset, romanization, translations",
-                        Icons.Default.Lyrics, SettingsRoute.Lyrics
-                    ),
-                    SettingCategoryItem(
-                        "Library & Content", "Download quality, storage limits, local folders",
-                        Icons.Default.Folder, SettingsRoute.Library
+                        Icons.Outlined.Lyrics, SettingsRoute.Lyrics,
+                        basicSubtitle = "Text size, timing and translations"
                     )
                 )
             ),
             SettingSection(
-                "Services & Add-ons",
+                "Look & Library",
+                listOf(
+                    SettingCategoryItem(
+                        "Appearance & Visuals", "Themes, app logo, colors, artwork",
+                        Icons.Outlined.Palette, SettingsRoute.Appearance,
+                        basicTitle = "Appearance", basicSubtitle = "Theme, colours and artwork"
+                    ),
+                    SettingCategoryItem(
+                        "Library & Content", "Downloads, storage limits, local folders, backup",
+                        Icons.Outlined.LibraryMusic, SettingsRoute.Library,
+                        basicTitle = "Library", basicSubtitle = "Downloads, storage and backup"
+                    )
+                )
+            ),
+            SettingSection(
+                "Services & Insights",
                 listOf(
                     SettingCategoryItem(
                         "Integrations", "Last.fm scrobbler, Discord Rich Presence, Spotify Canvas",
-                        Icons.Default.Extension, SettingsRoute.Integrations
+                        Icons.Outlined.Extension, SettingsRoute.Integrations,
+                        basicSubtitle = "Connect Last.fm and other services"
+                    ),
+                    SettingCategoryItem(
+                        "Listening Stats", "Top songs, favorite artists, listening time",
+                        Icons.AutoMirrored.Outlined.TrendingUp, SettingsRoute.Stats
                     )
                 )
             ),
@@ -151,15 +163,12 @@ fun SettingsScreen(
                 listOf(
                     SettingCategoryItem(
                         "Experimental Features", "Fluid Stereo, 3D Spatial Audio, bass boosters",
-                        Icons.Default.Science, SettingsRoute.Experimental
-                    ),
-                    SettingCategoryItem(
-                        "App Updates", "Stable releases, automatic checks, APK verification",
-                        Icons.Default.SystemUpdate, SettingsRoute.Updates
+                        Icons.Outlined.Science, SettingsRoute.Experimental
                     ),
                     SettingCategoryItem(
                         "About", "Mixtape version, engine specs, legal",
-                        Icons.Default.Info, SettingsRoute.About
+                        Icons.Outlined.Info, SettingsRoute.About,
+                        basicSubtitle = "Version and legal"
                     )
                 )
             )
@@ -168,13 +177,18 @@ fun SettingsScreen(
     // cards that already slid in stay put when the list is scrolled back
     val seenCards = remember { mutableSetOf<String>() }
 
-    if (showRename) {
-        RenameDialog(
-            current = userName,
-            onDismiss = { showRename = false },
-            onSave = { onRenameUser(it); showRename = false }
-        )
-    }
+    // Always composed so it can animate out as well as in (it draws nothing while closed)
+    com.example.ui.components.NamePopup(
+        visible = showRename,
+        title = "Edit profile",
+        message = null,
+        initialName = userName,
+        confirmLabel = "Save",
+        dismissLabel = "Cancel",
+        onConfirm = { onRenameUser(it); showRename = false },
+        onDismiss = { showRename = false },
+        fieldTag = "rename_field"
+    )
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -255,7 +269,10 @@ fun SettingsScreen(
                             title = hit.title,
                             description = hit.pageName + " · " + hit.section,
                             leadingIcon = Icons.Default.Search,
-                            onClick = { onNavigateToSubscreen(hit.route) }
+                            onClick = {
+                                com.example.ui.settings.SettingsFocus.request(hit.focus)
+                                onNavigateToSubscreen(hit.route)
+                            }
                         )
                     }
                 }
@@ -267,9 +284,7 @@ fun SettingsScreen(
                     )
                 }
                 item(key = "accounts") {
-                    com.example.ui.settings.AccountsSection(
-                        onOpenIntegrations = { onNavigateToSubscreen(SettingsRoute.Integrations) }
-                    )
+                    com.example.ui.settings.AccountsSection()
                 }
                 item(key = "updates_summary") {
                     com.example.ui.settings.SettingCategoryHeader(
@@ -313,6 +328,55 @@ fun SettingsScreen(
                         }
                     }
                 }
+                if (settings != null && onUpdateSettings != null) {
+                    item(key = "presets_header") {
+                        com.example.ui.settings.SettingCategoryHeader(
+                            title = "Quick presets",
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                    item(key = "presets_group") {
+                        val active = com.example.ui.settings.SettingsPresets.current(settings)
+                        com.example.ui.settings.SettingGlassGroup {
+                            com.example.ui.settings.SettingsPreset.values().forEachIndexed { i, preset ->
+                                if (i > 0) com.example.ui.settings.SettingGlassDivider()
+                                com.example.ui.settings.SettingGlassRow(
+                                    title = preset.label,
+                                    description = preset.blurb,
+                                    icon = when (preset) {
+                                        com.example.ui.settings.SettingsPreset.BATTERY_SAVER -> Icons.Default.BatterySaver
+                                        com.example.ui.settings.SettingsPreset.BALANCED -> Icons.Default.Tune
+                                        com.example.ui.settings.SettingsPreset.MAX_QUALITY -> Icons.Default.HighQuality
+                                    },
+                                    onClick = { onUpdateSettings(com.example.ui.settings.SettingsPresets.apply(settings, preset)) },
+                                    trailing = {
+                                        if (active == preset) {
+                                            Text("Active", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    item(key = "presets_note") {
+                        Text(
+                            "Presets change artwork, effects and prefetch only. Your EQ, audio mode and account are never touched.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = com.example.ui.theme.Mx.mist,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
+                    item(key = "advanced_switch") {
+                        com.example.ui.settings.SettingSwitchRow(
+                            title = "Show advanced settings",
+                            description = "Off keeps the everyday options. On adds Experimental features, AutoEq, custom EQ and diagnostics. Nothing you saved is changed.",
+                            leadingIcon = Icons.Default.Science,
+                            checked = settings.showAdvancedSettings,
+                            onCheckedChange = { onUpdateSettings(settings.copy(showAdvancedSettings = it)) }
+                        )
+                    }
+                }
+                val showAdvanced = settings?.showAdvancedSettings ?: true
                 var cardIndex = 0
                 sections.forEach { section ->
                     item(key = "header_${section.title}") {
@@ -328,11 +392,11 @@ fun SettingsScreen(
                                 seen = seenCards, key = section.title, index = order, offsetY = 14.dp
                             )
                         ) {
-                            section.items.forEachIndexed { i, category ->
+                            section.items.filter { showAdvanced || it.route != SettingsRoute.Experimental }.forEachIndexed { i, category ->
                                 if (i > 0) com.example.ui.settings.SettingGlassDivider()
                                 com.example.ui.settings.SettingGlassRow(
-                                    title = category.title,
-                                    description = category.subtitle,
+                                    title = if (showAdvanced) category.title else category.basicTitle ?: category.title,
+                                    description = if (showAdvanced) category.subtitle else category.basicSubtitle ?: category.subtitle,
                                     icon = category.icon,
                                     onClick = { onNavigateToSubscreen(category.route) }
                                 )
@@ -386,106 +450,5 @@ private fun ProfileCard(
             Text("Tap here to rename", style = MaterialTheme.typography.bodySmall, color = Mx.mist)
         }
         Icon(Icons.Default.Edit, contentDescription = "Rename", tint = Mx.mist, modifier = Modifier.size(20.dp))
-    }
-}
-
-@Composable
-private fun RenameDialog(
-    current: String,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
-) {
-    var text by remember { mutableStateOf(current) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Mx.slab,
-        shape = MxShape.hero,
-        titleContentColor = Mx.ink,
-        title = { Text("Edit profile", style = MaterialTheme.typography.headlineSmall) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { if (it.length <= 30) text = it },
-                    label = { Text("Name") },
-                    singleLine = true,
-                    shape = MxShape.control,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Mx.ink,
-                        unfocusedTextColor = Mx.ink,
-                        unfocusedBorderColor = Mx.fog,
-                        unfocusedLabelColor = Mx.mist
-                    ),
-                    modifier = Modifier.fillMaxWidth().testTag("rename_field")
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(text) }, enabled = text.isNotBlank()) { Text("Save", fontWeight = FontWeight.SemiBold) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Mx.mist) } }
-    )
-}
-
-@Composable
-private fun CategoryCardRow(
-    item: SettingCategoryItem,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(24.dp)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Mx.slab)
-            .pressScale(pressedScale = 0.975f, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // square icon tile, tinted with the accent
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = item.icon,
-                contentDescription = null,
-                tint = Mx.accentText,
-                modifier = Modifier.size(28.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.width(16.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-                color = Mx.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = item.subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Mx.mist,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = Mx.ink,
-            modifier = Modifier.size(24.dp)
-        )
     }
 }

@@ -34,17 +34,20 @@ fun LyricsSettingsScreen(
     onUpdateSettings: (UserSettings) -> Unit,
     onBack: () -> Unit
 ) {
+    val settingsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    SettingsFocusEffect(settingsListState)
     SettingSubscreenScaffold(
         title = "Lyrics",
         onBack = onBack
     ) { paddingValues ->
         LazyColumn(
+            state = settingsListState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             item {
                 SettingCategoryHeader(title = "Display & 60 FPS Engine")

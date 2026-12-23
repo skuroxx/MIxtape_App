@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
+import com.example.data.model.displayArtists
 import com.example.ui.theme.Mx
 import com.example.ui.theme.MxShape
 import androidx.compose.foundation.background
@@ -32,14 +35,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.Theaters
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
@@ -162,11 +163,11 @@ fun TrackActionsSheet(
                         color = Mx.ink
                     )
                     Text(
-                        text = track.artist,
+                        text = displayArtists(track.artist),
                         style = MaterialTheme.typography.bodyLarge,
                         color = Mx.mist,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                     )
                 }
             }
@@ -366,7 +367,7 @@ fun TrackActionsSheet(
                             ) {
                                 Icon(Icons.Filled.LibraryMusic, null, tint = Mx.mist)
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(pl.title, color = Mx.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(pl.title, color = Mx.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee())
                                     Text("${pl.tracks.size} songs", style = MaterialTheme.typography.bodySmall, color = Mx.mist)
                                 }
                             }
@@ -569,7 +570,7 @@ private fun ShareChoiceRow(icon: ImageVector, title: String, subtitle: String, o
         Icon(icon, null, tint = Mx.accentText)
         Column(modifier = Modifier.weight(1f)) {
             Text(title, color = Mx.ink, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Mx.mist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Mx.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee())
         }
     }
 }
@@ -587,7 +588,7 @@ private fun ActionChip(
     val scale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (pressed) 0.94f else 1f,
         animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 0.7f,
+            dampingRatio = 0.86f,
             stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
         ),
         label = "actionChipPress"
@@ -611,7 +612,7 @@ private fun ActionChip(
             text = label,
             color = fg,
             maxLines = 1,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
@@ -653,7 +654,7 @@ private fun ActionRow(
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                 color = titleColor,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
             if (subtitle.isNotBlank()) {
                 Text(
@@ -661,7 +662,7 @@ private fun ActionRow(
                     style = MaterialTheme.typography.bodyMedium,
                     color = Mx.mist,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                 )
             }
         }

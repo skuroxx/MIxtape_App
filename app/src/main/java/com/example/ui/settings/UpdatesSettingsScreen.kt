@@ -54,11 +54,14 @@ fun UpdatesSettingsScreen(
     val isChecking = snapshot.state is UpdateState.Checking
     val isBusy = isChecking || snapshot.state is UpdateState.Downloading || snapshot.state is UpdateState.Verifying
 
+    val settingsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    SettingsFocusEffect(settingsListState)
     SettingSubscreenScaffold(
         title = "App Updates",
         onBack = onBack
     ) { paddingValues ->
         LazyColumn(
+            state = settingsListState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
@@ -135,6 +138,7 @@ fun UpdatesSettingsScreen(
                     enabled = !isBusy,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .settingAnchor("Check for updates")
                         .testTag("check_updates_button")
                 ) {
                     if (isChecking) {

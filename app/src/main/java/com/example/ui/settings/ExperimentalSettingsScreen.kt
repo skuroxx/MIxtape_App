@@ -1,10 +1,12 @@
 package com.example.ui.settings
 
+import androidx.compose.ui.graphics.luminance
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,7 +39,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,9 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.ExperimentalSettings
 import com.example.data.model.FluidStereoIntensity
 import androidx.compose.foundation.Canvas
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ScreenRotation
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -122,6 +121,7 @@ fun ExperimentalSettingsScreen(
         }
     }
 
+    SettingsFocusEffect(null)
     SettingSubscreenScaffold(
         title = "Experimental Features",
         onBack = onBack
@@ -136,7 +136,7 @@ fun ExperimentalSettingsScreen(
         ) {
             // Section warning — always visible at top
             Surface(
-                color = Color(0xFF2B1618),
+                color = if (lightUi()) Color(0xFFFFE9E9) else Color(0xFF2B1618),
                 shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, Color(0xFFFF5252).copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
@@ -149,13 +149,13 @@ fun ExperimentalSettingsScreen(
                     Icon(
                         imageVector = Icons.Default.Warning,
                         contentDescription = null,
-                        tint = Color(0xFFFF7A7A),
+                        tint = if (lightUi()) Color(0xFFB3261E) else Color(0xFFFF7A7A),
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = "These features are under active development and may behave unexpectedly. They can drain battery faster, cause audio distortion, or behave differently across devices. Use at your own risk. You can turn them off anytime.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFFFD6D6)
+                        color = if (lightUi()) Color(0xFF5C1414) else Color(0xFFFFD6D6)
                     )
                 }
             }
@@ -213,23 +213,30 @@ fun ExperimentalSettingsScreen(
                             )
                         }
                     }
-                    Switch(
-                        checked = exp.masterEnabled,
-                        enabled = !settings.soundOriginalQuality,
-                        onCheckedChange = { enabled ->
-                            updateExp { it.copy(masterEnabled = enabled) }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedTrackColor = MaterialTheme.colorScheme.primary
+                    val masterFeedback = rememberToggleFeedback()
+                    val masterContext = androidx.compose.ui.platform.LocalContext.current
+                    Box(
+                        modifier = Modifier.then(
+                            if (settings.soundOriginalQuality) Modifier.clickable {
+                                android.widget.Toast.makeText(
+                                    masterContext, "Turn off Original quality in Sound & EQ first.", android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            } else Modifier
                         )
-                    )
+                    ) {
+                        StretchSwitch(
+                            checked = exp.masterEnabled,
+                            enabled = !settings.soundOriginalQuality,
+                            onToggle = { masterFeedback(); updateExp { it.copy(masterEnabled = !exp.masterEnabled) } }
+                        )
+                    }
                 }
             }
 
             // Multi-feature banner (Material Bolt icon, no emojis)
             AnimatedVisibility(visible = exp.activeFeatureCount >= 2) {
                 Surface(
-                    color = Color(0xFF2A2212),
+                    color = if (lightUi()) Color(0xFFFFF2D9) else Color(0xFF2A2212),
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, Color(0xFFFFB74D).copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
@@ -242,13 +249,13 @@ fun ExperimentalSettingsScreen(
                         Icon(
                             imageVector = Icons.Default.Bolt,
                             contentDescription = null,
-                            tint = Color(0xFFFFD580),
+                            tint = if (lightUi()) Color(0xFF7A5200) else Color(0xFFFFD580),
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = "Multiple experimental features active — expect faster battery drain.",
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFFFFD580)
+                            color = if (lightUi()) Color(0xFF5C3D00) else Color(0xFFFFD580)
                         )
                     }
                 }
@@ -266,6 +273,7 @@ fun ExperimentalSettingsScreen(
                 },
                 checked = exp.isFluidStereoActive,
                 enabled = exp.masterEnabled && !settings.soundOriginalQuality,
+                disabledReason = if (!exp.masterEnabled) "Turn on the Experimental master switch first." else "Turn off Original quality in Sound & EQ first.",
                 statusNote = if (exp.isFluidStereoActive) "Active mode: ${exp.fluidStereoMode.label}" else null,
                 unsupportedNote = if (!fluid3d && !hasRotationSensor) {
                     "Tilt Motion is unavailable: this device has no rotation vector sensor. Switch to 3D Fluid."
@@ -322,7 +330,7 @@ fun ExperimentalSettingsScreen(
                                         count = FluidStereoIntensity.entries.size
                                     )
                                 ) {
-                                    Text(level.label, maxLines = 1)
+                                    Text(level.label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -400,6 +408,7 @@ fun ExperimentalSettingsScreen(
                 description = "Creates an immersive 3D surround soundstage around your head when wearing wired, USB, or Bluetooth headphones. Uses Mixtape's built-in 3D Binaural DSP. Android's system Spatializer is kept out for Mixtape while it runs, so the audio is never spatialised twice. Speaker output will not spatialize.",
                 checked = exp.isSpatialAudioActive,
                 enabled = exp.masterEnabled && !settings.soundOriginalQuality,
+                disabledReason = if (!exp.masterEnabled) "Turn on the Experimental master switch first." else "Turn off Original quality in Sound & EQ first.",
                 statusNote = if (exp.isSpatialAudioActive) spatialStatusBadge else null,
                 unsupportedNote = spatialUnsupportedReason,
                 onCheckedChange = { wantOn ->
@@ -474,6 +483,7 @@ fun ExperimentalSettingsScreen(
                 description = "Pushes deep sub-bass and kick punch to the limit while cutting low-mid mud and sharpening vocals and instruments so voices stay crystal clear. Works only inside this app. Other apps are unaffected.",
                 checked = exp.isSkullCrusherActive,
                 enabled = exp.masterEnabled && !settings.soundOriginalQuality,
+                disabledReason = if (!exp.masterEnabled) "Turn on the Experimental master switch first." else "Turn off Original quality in Sound & EQ first.",
                 statusNote = null,
                 unsupportedNote = null,
                 onCheckedChange = { wantOn ->
@@ -529,7 +539,7 @@ fun ExperimentalSettingsScreen(
                                         }
                                     }
                                 ) {
-                                    Text(level.label, maxLines = 1)
+                                    Text(level.label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -700,13 +710,21 @@ private fun ExperimentalFeatureCard(
     statusNote: String?,
     unsupportedNote: String?,
     onCheckedChange: (Boolean) -> Unit,
+    /** Shown when the greyed-out card is tapped: what to switch on / off first. */
+    disabledReason: String? = null,
     extraContent: @Composable () -> Unit = {}
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val feedback = rememberToggleFeedback()
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().settingAnchor(title).then(
+            if (enabled) Modifier else Modifier.clickable {
+                android.widget.Toast.makeText(context, disabledReason ?: "Not available right now", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        )
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -742,13 +760,10 @@ private fun ExperimentalFeatureCard(
                         color = if (enabled) MaterialTheme.colorScheme.onSurface else Color(0xFF888888)
                     )
                 }
-                Switch(
+                StretchSwitch(
                     checked = checked,
-                    onCheckedChange = onCheckedChange,
                     enabled = enabled,
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = MaterialTheme.colorScheme.primary
-                    )
+                    onToggle = { feedback(); onCheckedChange(!checked) }
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -866,38 +881,28 @@ private fun FluidModeDropdown(
                 .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled)
                 .fillMaxWidth()
         )
+        // Opens right under the field, 220 to 280 dp wide, lined up with its left edge (same panel as every other select).
         SlideDropdownMenu(
             expanded = expanded && enabled,
             onDismissRequest = { expanded = false },
-            alignEnd = false,
-            modifier = Modifier.exposedDropdownSize()
+            alignEnd = false
         ) {
             FluidStereoMode.entries.forEach { mode ->
                 val available = !mode.needsSensor || hasSensor
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(mode.label, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                text = if (available) mode.tagline else "Not available: no rotation sensor on this device.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (available) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFFF8A80)
-                            )
-                        }
-                    },
-                    leadingIcon = {
+                PremiumMenuItem(
+                    label = mode.label,
+                    subtitle = if (available) mode.tagline else "Not available: no rotation sensor on this device.",
+                    subtitleColor = if (available) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFFF8A80),
+                    selected = mode == selected,
+                    enabled = available,
+                    leading = {
                         Icon(
                             imageVector = fluidModeIcon(mode),
                             contentDescription = null,
-                            tint = if (available) primary else Color(0xFF666666)
+                            tint = if (available) primary else Color(0xFF666666),
+                            modifier = Modifier.size(20.dp)
                         )
                     },
-                    trailingIcon = {
-                        if (mode == selected) {
-                            Icon(Icons.Default.Check, contentDescription = "Selected", tint = primary)
-                        }
-                    },
-                    enabled = available,
                     onClick = {
                         expanded = false
                         onSelect(mode)
@@ -1023,3 +1028,6 @@ private fun FluidOrbitVisualizer(
 }
 
 private const val TRAIL_LENGTH = 26
+
+@Composable
+private fun lightUi(): Boolean = MaterialTheme.colorScheme.background.luminance() > 0.5f

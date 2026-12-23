@@ -52,7 +52,7 @@ object AudioCache {
     internal const val PROGRESSIVE_WARM_BYTES = 1024L * 1024L
     private const val STREAM_INDEX_PREFS = "mixtape_audio_stream_index"
     private const val STREAM_INDEX_KEY = "entries_v1"
-    private const val MAX_STREAM_INDEX = 64
+    private const val MAX_STREAM_INDEX = 200
     private const val MAX_REGISTERED_KEYS = 2048
     private const val RECOVERY_CACHE_DIR = "audio_cache_recovery"
     /** How long [evict] / [clear] wait for a cancelled writer to finish unwinding before giving up on that key. */
@@ -923,7 +923,9 @@ object AudioCache {
     fun getPersistedStream(context: Context, videoId: String): PersistedStreamEntry? {
         if (videoId.isBlank()) return null
         ensureIndexLoaded(context.applicationContext)
+        // A broken stream saved earlier (e.g. 4 kbps) must never be replayed: treat it as not saved.
         return synchronized(indexLock) { memoryStreamIndex[videoId] }
+            ?.takeUnless { com.example.audio.isImplausibleBitrate(it.bitrateBps) }
     }
 
     private fun ensureIndexLoaded(app: Context) {
@@ -1002,14 +1004,16 @@ object AudioCache {
     suspend fun warmDetailed(
         context: Context,
         stream: ResolvedAudioStream,
-        videoId: String = ""
+        videoId: String = "",
+        maxWarmBytes: Long = Long.MAX_VALUE
     ): WarmResult = withContext(Dispatchers.IO) {
         warmWithDependencies(
             cacheInstance = cache(context),
             upstreamOverride = upstreamOverrideForTest ?: upstreamFactory(),
             stream = stream,
             videoId = videoId,
-            registerHeaders = true
+            registerHeaders = true,
+            maxWarmBytes = maxWarmBytes
         )
     }
 
@@ -1019,7 +1023,8 @@ object AudioCache {
         upstreamOverride: DataSource.Factory,
         stream: ResolvedAudioStream,
         videoId: String = "",
-        registerHeaders: Boolean = true
+        registerHeaders: Boolean = true,
+        maxWarmBytes: Long = Long.MAX_VALUE
     ): WarmResult {
         val startedMs = android.os.SystemClock.elapsedRealtime()
         val url = stream.mediaStreamUrl
@@ -1057,7 +1062,10 @@ object AudioCache {
             }
         }
 
-        val baseTarget = if (stream.transportLabel == "PROGRESSIVE") PROGRESSIVE_WARM_BYTES else DEFAULT_WARM_BYTES
+        val baseTarget = minOf(
+            if (stream.transportLabel == "PROGRESSIVE") PROGRESSIVE_WARM_BYTES else DEFAULT_WARM_BYTES,
+            maxWarmBytes.coerceAtLeast(1L)
+        )
         val clen = stream.candidate.contentLengthBytes
         val targetBytes = if (clen > 0L) minOf(baseTarget, clen) else baseTarget
 

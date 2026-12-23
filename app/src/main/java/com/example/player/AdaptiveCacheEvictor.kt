@@ -17,12 +17,14 @@ class AdaptiveCacheEvictor(initialMaxBytes: Long) : CacheEvictor {
 
     fun setMaxBytes(bytes: Long) {
         val safeBytes = bytes.coerceAtLeast(0L)
+        CachePriority.limitBytes = safeBytes
         if (maxBytes.getAndSet(safeBytes) != safeBytes) trim()
     }
 
     /** Called after SimpleCache has initialized its index. */
     fun attach(cache: Cache) {
         cacheReference.set(cache)
+        CachePriority.limitBytes = maxBytes.get()
         trim()
     }
 
@@ -71,9 +73,13 @@ class AdaptiveCacheEvictor(initialMaxBytes: Long) : CacheEvictor {
             val cache = cacheReference.get() ?: return
             if (!cacheIsUsable(cache)) return
             if (cache.cacheSpace > minOf(targetBytes, maxBytes.get())) {
+                val now = System.currentTimeMillis()
                 val oldestFirst = cache.keys.asSequence()
                     .flatMap { key -> cache.getCachedSpans(key).asSequence() }
-                    .sortedBy(CacheSpan::lastTouchTimestamp)
+                    .sortedWith(
+                        compareBy<CacheSpan> { CachePriority.score(it.key, it.lastTouchTimestamp, now) }
+                            .thenBy { it.lastTouchTimestamp }
+                    )
                     .toList()
                 for (span in oldestFirst) {
                     if (cache.cacheSpace <= minOf(targetBytes, maxBytes.get())) break

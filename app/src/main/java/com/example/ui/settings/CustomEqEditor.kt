@@ -27,7 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -120,6 +119,7 @@ fun CustomEqEditor(
             leadingIcon = Icons.Default.Tune,
             checked = profile.customEnabled && bands.isNotEmpty(),
             enabled = !direct && bands.isNotEmpty(),
+            disabledReason = if (direct) "Turn off Original quality, Bit-perfect DAC or Pure Direct in Sound & EQ first." else "Add at least one band first.",
             onCheckedChange = { on -> doEdit { it.copy(customEnabled = on) } }
         )
 
@@ -133,7 +133,8 @@ fun CustomEqEditor(
                 steps = 35,
                 valueLabel = { String.format(java.util.Locale.US, "%+.1f dB", it) },
                 onValueChangeFinished = { v -> save(bands, (v * 2f).roundToInt() / 2f) },
-                enabled = !direct
+                enabled = !direct,
+                disabledReason = "Turn off Original quality, Bit-perfect DAC or Pure Direct in Sound & EQ first."
             )
         }
 
@@ -165,7 +166,8 @@ fun CustomEqEditor(
                         val f = roundFrequency(10.0.pow(v.toDouble()))
                         save(bands.mapIndexed { i, b -> if (i == index) AutoEqFilter(b.type, f, b.gainDb, b.q) else b }, preamp)
                     },
-                enabled = !direct
+                enabled = !direct,
+                disabledReason = "Turn off Original quality, Bit-perfect DAC or Pure Direct in Sound & EQ first."
             )
                 SettingSliderRow(
                     title = "Gain",
@@ -176,7 +178,8 @@ fun CustomEqEditor(
                         val g = (v * 10f).roundToInt() / 10f
                         save(bands.mapIndexed { i, b -> if (i == index) AutoEqFilter(b.type, b.freqHz, g, b.q) else b }, preamp)
                     },
-                enabled = !direct
+                enabled = !direct,
+                disabledReason = "Turn off Original quality, Bit-perfect DAC or Pure Direct in Sound & EQ first."
             )
                 SettingSliderRow(
                     title = "Q (width)",
@@ -188,7 +191,8 @@ fun CustomEqEditor(
                         val q = (v * 100f).roundToInt() / 100f
                         save(bands.mapIndexed { i, b -> if (i == index) AutoEqFilter(b.type, b.freqHz, b.gainDb, q) else b }, preamp)
                     },
-                enabled = !direct
+                enabled = !direct,
+                disabledReason = "Turn off Original quality, Bit-perfect DAC or Pure Direct in Sound & EQ first."
             )
             }
         }

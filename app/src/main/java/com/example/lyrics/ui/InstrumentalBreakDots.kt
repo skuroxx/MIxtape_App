@@ -90,9 +90,10 @@ fun InstrumentalBreakDots(
             repeat(3) { k ->
                 // Equal-size dots filling smoothly left-to-right (zero waving/bobbing).
                 val df = if (isActive) (progress * 3f - k).coerceIn(0f, 1f) else 0f
+                val ink = com.example.ui.theme.playerInk
                 Canvas(modifier = Modifier.size(dotSize)) {
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.28f + df * 0.72f),
+                        color = ink.copy(alpha = 0.28f + df * 0.72f),
                         radius = size.minDimension / 2f
                     )
                 }

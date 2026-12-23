@@ -3,6 +3,15 @@ package com.example.ui.settings
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -89,10 +98,12 @@ fun AutoEqPanel(
     var message by remember { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(false) }
     var busyLabel by remember { mutableStateOf<String?>(null) }
+    var choosing by remember { mutableStateOf(false) }
+    var graphicTab by remember { mutableStateOf(false) }
     val nativeOk = remember { NativeDspJni.available }
 
     val installed: AutoEqProfile? = remember(profile.autoEqProfile) {
-        if (profile.autoEqProfile.isBlank()) null else AutoEqParser.parse(profile.autoEqProfile, profile.autoEqName).profile
+        if (profile.autoEqProfile.isBlank()) null else AutoEqParser.parse(com.example.audio.autoeq.AutoEqTuning.strip(profile.autoEqProfile), profile.autoEqName).profile
     }
 
     fun applyResult(result: AutoEqParser.Result, label: String, path: String) {
@@ -103,6 +114,7 @@ fun AutoEqPanel(
         }
         val text = parsed.toText()
         doEdit { it.copy(autoEqEnabled = true, autoEqName = label, autoEqPath = path, autoEqProfile = text) }
+        choosing = false
         query = ""
         results = emptyList()
         message = "Applied $label" + if (result.warnings.isNotEmpty()) " (${result.warnings.size} note(s) while reading it)" else ""
@@ -163,6 +175,15 @@ fun AutoEqPanel(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !graphicTab, onClick = { graphicTab = false }, label = { Text("AutoEQ / PEQ") }, modifier = Modifier.weight(1f))
+            FilterChip(selected = graphicTab, onClick = { graphicTab = true }, label = { Text("15-Band Graphic") }, modifier = Modifier.weight(1f))
+        }
+        if (graphicTab) {
+            EqResponseSection(profile = profile, direct = direct, bypass = bypass)
+            GraphicEqSection(profile, !direct && nativeOk, edit)
+            return@Column
+        }
         SettingSwitchRow(
             title = "AutoEq headphone correction",
             description = when {
@@ -176,26 +197,36 @@ fun AutoEqPanel(
             leadingIcon = Icons.Default.Headphones,
             checked = profile.autoEqEnabled && installed != null,
             enabled = !direct && nativeOk,
+            disabledReason = if (direct) "Turn off Original quality, Bit-perfect DAC or Pure Direct in Sound & EQ first." else "The native audio engine is not available on this device.",
             onCheckedChange = { on ->
                 if (installed != null) doEdit { it.copy(autoEqEnabled = on) } else message = "Choose a headphone profile first."
             }
         )
 
-        if (installed != null) {
-            SettingSliderRow(
-                title = "Correction strength",
-                description = "Blend between no correction (0%) and the full profile (100%). Only the filter gains are " +
-                    "scaled, never their frequencies or widths, and the preamp follows so nothing clips.",
-                leadingIcon = Icons.Default.Headphones,
-                value = profile.autoEqStrength.toFloat(),
-                valueRange = 0f..100f,
-                steps = 19,
-                valueLabel = { "${it.toInt()}%" },
-                onValueChangeFinished = { v -> doEdit { it.copy(autoEqStrength = v.toInt().coerceIn(0, 100)) } },
-                enabled = !direct
-            )
+        Surface(color = Mx.slab, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Headphones, null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text(
+                            if (installed == null) "No headphones selected" else profile.autoEqName.ifBlank { "Custom profile" },
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            if (installed == null) "Pick a model to correct it" else "${installed.filters().size} filters",
+                            style = MaterialTheme.typography.bodySmall, color = Mx.mist
+                        )
+                    }
+                }
+                Button(onClick = { choosing = !choosing }) {
+                    Icon(Icons.Default.Search, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Choose headphones")
+                }
+            }
         }
 
+        if (choosing) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -207,8 +238,9 @@ fun AutoEqPanel(
             } else null,
             modifier = Modifier.fillMaxWidth()
         )
+        }
 
-        results.forEach { entry ->
+        if (choosing) results.forEach { entry ->
             SettingRow(
                 title = entry.name,
                 description = entry.source +
@@ -226,6 +258,27 @@ fun AutoEqPanel(
                 }
             )
         }
+
+        Text("Frequency response", style = MaterialTheme.typography.titleMedium)
+        EqResponseSection(profile = profile, direct = direct, bypass = bypass)
+
+        if (installed != null) {
+            SettingSliderRow(
+                title = "Correction strength",
+                description = "Blend between no correction (0%) and the full profile (100%). Only the filter gains are " +
+                    "scaled, never their frequencies or widths, and the preamp follows so nothing clips.",
+                leadingIcon = Icons.Default.Headphones,
+                value = profile.autoEqStrength.toFloat(),
+                valueRange = 0f..100f,
+                steps = 19,
+                valueLabel = { "${it.toInt()}%" },
+                onValueChangeFinished = { v -> doEdit { it.copy(autoEqStrength = v.toInt().coerceIn(0, 100)) } },
+                enabled = !direct,
+                disabledReason = "Turn off Original quality, Bit-perfect DAC or Pure Direct in Sound & EQ first."
+            )
+        }
+
+        if (installed != null) AutoEqTuningSection(profile, installed, !direct && nativeOk, edit)
 
         SettingRow(
             title = "Paste a profile",

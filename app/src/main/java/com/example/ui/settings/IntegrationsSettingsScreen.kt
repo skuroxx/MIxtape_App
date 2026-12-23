@@ -2,25 +2,19 @@ package com.example.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Games
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -155,18 +149,44 @@ fun IntegrationsSettingsScreen(
         )
     }
 
+    val settingsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    SettingsFocusEffect(settingsListState)
     SettingSubscreenScaffold(
         title = "Integrations",
         onBack = onBack
     ) { paddingValues ->
         LazyColumn(
+            state = settingsListState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+            item {
+                SettingCategoryHeader(title = "Home screen")
+            }
+            item {
+                // The now-playing widget already ships with the app; this is the way to find and add it.
+                val widgetManager = android.appwidget.AppWidgetManager.getInstance(context)
+                val canPin = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                    widgetManager.isRequestPinAppWidgetSupported
+                SettingRow(
+                    title = "Now Playing widget",
+                    description = if (canPin) "Play, pause, skip and like from your home screen. Tap to add it."
+                    else "Play, pause, skip and like from your home screen. Long-press the home screen, then pick Widgets > Mixtape.",
+                    leadingIcon = Icons.Default.MusicNote,
+                    onClick = if (canPin) ({
+                        val provider = android.content.ComponentName(context, com.example.widget.MixtapeWidgetProvider::class.java)
+                        runCatching { widgetManager.requestPinAppWidget(provider, null, null) }
+                    }) else null,
+                    trailing = if (canPin) ({
+                        Text("Add", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }) else null
+                )
+            }
+
             item {
                 SettingCategoryHeader(title = "Social & Scrobbling")
             }
@@ -281,6 +301,7 @@ fun IntegrationsSettingsScreen(
                     },
                     leadingIcon = Icons.Default.Videocam,
                     enabled = loggedIn,
+                    disabledReason = "Log in to Spotify below first.",
                     checked = loggedIn && settings.spotifyCanvas,
                     onCheckedChange = {
                         onUpdateSettings(settings.copy(spotifyCanvas = it))
@@ -336,6 +357,7 @@ fun IntegrationsSettingsScreen(
                     },
                     leadingIcon = Icons.Default.MusicNote,
                     enabled = loggedIn,
+                    disabledReason = "Log in to Spotify below first.",
                     checked = loggedIn && settings.spotifyLyrics,
                     onCheckedChange = { onUpdateSettings(settings.copy(spotifyLyrics = it)) }
                 )

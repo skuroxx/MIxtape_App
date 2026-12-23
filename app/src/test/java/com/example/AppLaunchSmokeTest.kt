@@ -251,8 +251,10 @@ class AppLaunchSmokeTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Clear Cache & Temporary Files"))
-        composeRule.onNodeWithText("Clear Cache & Temporary Files").performClick()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Clear Everything above and temporary files"))
+        composeRule.onNodeWithText("Clear Everything above and temporary files").performClick()
+        // clearing now asks first: confirm in the dialog
+        composeRule.onNodeWithText("Clear").performClick()
         composeRule.waitForIdle()
     }
 }

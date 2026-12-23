@@ -157,8 +157,11 @@ internal class ChunkedRangeDataSource(
                 template = template?.buildUpon()?.setUri(replacement.uri)?.setHttpRequestHeaders(spec.httpRequestHeaders)?.build()
             } catch (e: IOException) {
                 closeChunk()
-                // One quick retry for a dropped connection, only once bytes already flowed.
-                if (bytesReadTotal <= 0L || transientRetries >= 1) throw e
+                // One quick retry for a dropped connection. Before any byte flowed, only a connection that was cut
+                // (reset / timeout) is retried here, which saves a full re-resolve for a blip on the very first open or
+                // seek. A DNS / no-route failure means offline: fail at once and let the player's retry wait for the network.
+                if (transientRetries >= 1) throw e
+                if (bytesReadTotal <= 0L && !(droppedConnection(e) && !looksOffline(e))) throw e
                 backoff(++transientRetries, e)
             }
         }
@@ -237,6 +240,9 @@ internal class ChunkedRangeDataSource(
 
     private fun droppedConnection(e: IOException): Boolean =
         generateSequence<Throwable>(e) { it.cause }.any { it is java.net.SocketException || (it is IOException && com.example.net.NetworkResilience.isRetryable(it)) }
+
+    private fun looksOffline(e: IOException): Boolean =
+        generateSequence<Throwable>(e) { it.cause }.any { it is java.net.UnknownHostException || it is java.net.NoRouteToHostException }
 
     /** Short pause before a retry; a cancelled load (interrupt) stops retrying at once. */
     private fun backoff(attempt: Int, cause: IOException) {

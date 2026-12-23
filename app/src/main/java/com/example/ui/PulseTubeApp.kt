@@ -1,11 +1,12 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBars
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -50,7 +51,6 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -58,7 +58,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.withTimeoutOrNull
@@ -66,7 +65,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -180,6 +178,7 @@ fun PulseTubeApp(
     val isNetworkOffline by viewModel.isNetworkOffline.collectAsStateWithLifecycle()
     val selectedVibe by viewModel.selectedVibe.collectAsStateWithLifecycle()
     var openOfflineLibrary by rememberSaveable { mutableStateOf(false) }
+    var openLikedLibrary by rememberSaveable { mutableStateOf(false) }
     val rootFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val rootKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(isPlayerExpanded) {
@@ -191,6 +190,7 @@ fun PulseTubeApp(
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val onboardingNeeded by viewModel.onboardingNeeded.collectAsStateWithLifecycle()
     var previewEntryExperienceMode by rememberSaveable { mutableStateOf<String?>(null) }
+    val artistImageContext = androidx.compose.ui.platform.LocalContext.current
     val favoriteArtistHero by produceState<com.example.ui.screens.FavoriteArtistHeroUi?>(
         initialValue = null,
         recentlyPlayed,
@@ -212,6 +212,12 @@ fun PulseTubeApp(
                     artistName = artistName,
                     imageUrl = tracks.firstOrNull()?.thumbnailUrl
                 )
+            }
+        }
+        // the cover shows at once; the artist's real picture replaces it when found
+        value?.let { hero ->
+            com.example.data.music.ArtistImages.find(artistImageContext, hero.artistName)?.let {
+                value = hero.copy(imageUrl = it)
             }
         }
     }
@@ -256,7 +262,13 @@ fun PulseTubeApp(
     var startupPermissionsAsked by rememberSaveable { mutableStateOf(false) }
     val startupPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { }
+    ) { result ->
+        // Granting audio access during first-run is the "yes, include my local files" answer: switch the
+        // "On this device" playlist on so the permission is not granted for nothing (Settings > Library can undo it).
+        if (result[com.example.data.local.LocalMusic.requiredPermission()] == true) {
+            viewModel.updateSettings { it.copy(localSongsEnabled = true) }
+        }
+    }
     var showStartupRationale by rememberSaveable { mutableStateOf(false) }
     fun startupPermissionsWanted(): List<String> = buildList {
         add(com.example.data.local.LocalMusic.requiredPermission())
@@ -279,8 +291,9 @@ fun PulseTubeApp(
             text = {
                 Text(
                     "Mixtape needs access to the audio files on this device so it can find your downloaded and local " +
-                        "music, and permission to show notifications so the playback controls stay visible and the " +
-                        "music keeps playing in the background. You can change this any time in system settings."
+                        "music (allowing it adds an \"On this device\" playlist to your Library), and permission to show " +
+                        "notifications so the playback controls stay visible and the music keeps playing in the " +
+                        "background. You can change this any time in Settings > Library or in system settings."
                 )
             },
             confirmButton = {
@@ -378,6 +391,20 @@ fun PulseTubeApp(
         }
     }
 
+    // "Removed from the queue" with Undo
+    val queueUndo by viewModel.queueUndo.collectAsStateWithLifecycle()
+    LaunchedEffect(queueUndo) {
+        queueUndo?.let { undo ->
+            val result = snackbarHostState.showSnackbar(
+                message = appContext.getString(R.string.snackbar_removed_from_queue, undo.track.title),
+                actionLabel = appContext.getString(R.string.action_undo),
+                duration = androidx.compose.material3.SnackbarDuration.Short
+            )
+            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) viewModel.undoQueueRemoval(undo)
+            viewModel.consumeQueueUndo()
+        }
+    }
+
     val navItems = remember {
         listOf(
             TopNavItem(
@@ -386,13 +413,6 @@ fun PulseTubeApp(
                 unselectedIcon = Icons.Outlined.Home,
                 route = DiscoverRoute,
                 testTag = "nav_discover"
-            ),
-            TopNavItem(
-                labelRes = R.string.nav_create,
-                selectedIcon = Icons.Filled.Add,
-                unselectedIcon = Icons.Outlined.Add,
-                route = CreateRoute,
-                testTag = "nav_create"
             ),
             TopNavItem(
                 labelRes = R.string.nav_search,
@@ -421,6 +441,9 @@ fun PulseTubeApp(
             rootFocusManager.clearFocus(force = true)
             viewModel.clearSearch()
         }
+        // "New playlist" sits on top of Library rather than being a tab. Drop it first, or the tab's saved state
+        // keeps it and tapping Library would bring the page straight back.
+        if (currentDestination?.hasRoute<CreateRoute>() == true) navController.popBackStack()
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -490,11 +513,15 @@ fun PulseTubeApp(
                 containerColor = androidx.compose.ui.graphics.Color.Transparent,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 snackbarHost = {
+                    // Scaffold already lifts the snackbar above whatever the bottomBar reserves, so only add room for
+                    // the things it does not know about (the floating mini player in Settings and on wide screens).
+                    val bottomBarReservesSpace = !useNavigationRail && !userSettings.hideNavigationTabs && !inSettings
                     SnackbarHost(
                         hostState = snackbarHostState,
-                        modifier = Modifier.padding(
-                            bottom = if (hasActiveTrack) 80.dp else 12.dp
-                        )
+                        modifier = if (bottomBarReservesSpace) Modifier.offset(
+                            y = if (hasActiveTrack && !navBarScrollState.isVisible) 64.dp else 0.dp) else Modifier
+                            .navigationBarsPadding()
+                            .padding(bottom = if (hasActiveTrack) 80.dp else 0.dp)
                     )
                 },
                 bottomBar = {
@@ -579,10 +606,38 @@ fun PulseTubeApp(
                             navController = navController,
                             startDestination = DiscoverRoute,
                             modifier = Modifier.fillMaxSize(),
-                            enterTransition = NavTransitions.enter,
-                            exitTransition = NavTransitions.exit,
-                            popEnterTransition = NavTransitions.popEnter,
-                            popExitTransition = NavTransitions.popExit
+                            enterTransition = {
+                                val from = tabRank(initialState.destination)
+                                val to = tabRank(targetState.destination)
+                                if (from < 0 || to < 0 || from == to) NavTransitions.enter.invoke(this)
+                                else slideIntoContainer(
+                                    if (to > from) AnimatedContentTransitionScope.SlideDirection.Left
+                                    else AnimatedContentTransitionScope.SlideDirection.Right, tween(320))
+                            },
+                            exitTransition = {
+                                val from = tabRank(initialState.destination)
+                                val to = tabRank(targetState.destination)
+                                if (from < 0 || to < 0 || from == to) NavTransitions.exit.invoke(this)
+                                else slideOutOfContainer(
+                                    if (to > from) AnimatedContentTransitionScope.SlideDirection.Left
+                                    else AnimatedContentTransitionScope.SlideDirection.Right, tween(320))
+                            },
+                            popEnterTransition = {
+                                val from = tabRank(initialState.destination)
+                                val to = tabRank(targetState.destination)
+                                if (from < 0 || to < 0 || from == to) NavTransitions.popEnter.invoke(this)
+                                else slideIntoContainer(
+                                    if (to > from) AnimatedContentTransitionScope.SlideDirection.Left
+                                    else AnimatedContentTransitionScope.SlideDirection.Right, tween(320))
+                            },
+                            popExitTransition = {
+                                val from = tabRank(initialState.destination)
+                                val to = tabRank(targetState.destination)
+                                if (from < 0 || to < 0 || from == to) NavTransitions.popExit.invoke(this)
+                                else slideOutOfContainer(
+                                    if (to > from) AnimatedContentTransitionScope.SlideDirection.Left
+                                    else AnimatedContentTransitionScope.SlideDirection.Right, tween(320))
+                            }
                         ) {
                             composable<DiscoverRoute> {
                                 ProvideNavScope {
@@ -653,7 +708,11 @@ fun PulseTubeApp(
                                         navigateTopLevel(LibraryRoute)
                                     },
                                     savedResumePositionMs = viewModel::savedResumePositionMs,
-                                    onContinueListening = viewModel::continueListening
+                                    onContinueListening = viewModel::continueListening,
+                                    onOpenLiked = {
+                                        openLikedLibrary = true
+                                        navigateTopLevel(LibraryRoute)
+                                    }
                                 )
                                                             }
                             }
@@ -773,6 +832,11 @@ fun PulseTubeApp(
                                     isNetworkOffline = isNetworkOffline,
                                     openOfflineCategory = openOfflineLibrary,
                                     onConsumedOpenOffline = { openOfflineLibrary = false },
+                                    artistPhoto = viewModel::artistPhoto,
+                                    onNewPlaylist = { navController.navigate(CreateRoute) },
+                                    smartPlaylists = viewModel.smartPlaylists.collectAsStateWithLifecycle().value,
+                                    openLikedCategory = openLikedLibrary,
+                                    onConsumedOpenLiked = { openLikedLibrary = false },
                                     onOpenArtist = { name ->
                                         viewModel.openArtistByName(name) { id -> openBrowsePage(id, BrowseItemType.ARTIST) }
                                     }
@@ -792,7 +856,9 @@ fun PulseTubeApp(
                                     onCheckForUpdates = { updateManager.checkForUpdatesAsync(manual = true) },
                                     onNavigateToSubscreen = { route -> navController.navigate(route) },
                                     onBack = { navController.popBackStack() },
-                                    bottomContentPadding = listBottomPad
+                                    bottomContentPadding = listBottomPad,
+                                    settings = userSettings,
+                                    onUpdateSettings = viewModel::updateSettings
                                 )
                             }
 
@@ -910,6 +976,8 @@ fun PulseTubeApp(
 
                                 DetailScreen(
                                     motionArtwork = userSettings.motionArtwork,
+                                    albumStyle = com.example.ui.screens.AlbumScreenStyle.from(userSettings),
+                                    onSaveToLibrary = { title, tracks -> viewModel.createPlaylist(title, initialTracks = tracks) },
                                     detailState = detailState,
                                     playbackState = playbackState,
                                     likedIds = likedIds,
@@ -953,6 +1021,21 @@ fun PulseTubeApp(
                             }
                         }
                         }
+                        // content scrolling up fades out under the clock and battery instead of running through them
+                        if (currentDestination?.route?.contains("CollectionDetailRoute") != true) {
+                            val pageColor = MaterialTheme.colorScheme.background
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .height(WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp)
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            0f to pageColor, 0.7f to pageColor.copy(alpha = 0.85f), 1f to pageColor.copy(alpha = 0f)
+                                        )
+                                    )
+                            )
+                        }
 
                         if (useNavigationRail && hasActiveTrack) {
                             MiniPlayerBar(
@@ -978,7 +1061,7 @@ fun PulseTubeApp(
                 exit = slideOutVertically(animationSpec = tween(260)) { it } + fadeOut(tween(200))
             ) {
                 val tabItems = remember(navItems) {
-                    listOf<Any>(DiscoverRoute, LibraryRoute, CreateRoute, SearchRoute)
+                    listOf<Any>(DiscoverRoute, LibraryRoute, SearchRoute)
                         .mapNotNull { route -> navItems.firstOrNull { it.route == route } }
                 }
                 val glassItems = tabItems.map { item ->
@@ -992,7 +1075,8 @@ fun PulseTubeApp(
                 val selectedNav = tabItems.indexOfFirst { item ->
                     when (item.route) {
                         DiscoverRoute -> currentDestination?.hasRoute<DiscoverRoute>() == true
-                        LibraryRoute -> currentDestination?.hasRoute<LibraryRoute>() == true
+                        LibraryRoute -> currentDestination?.hasRoute<LibraryRoute>() == true ||
+                            currentDestination?.hasRoute<CreateRoute>() == true
                         CreateRoute -> currentDestination?.hasRoute<CreateRoute>() == true
                         SearchRoute -> currentDestination?.hasRoute<SearchRoute>() == true
                         else -> false
@@ -1018,7 +1102,7 @@ fun PulseTubeApp(
                         // Pop-up entrance: springs up from the bottom edge with a little overshoot
                         val pop by androidx.compose.animation.core.animateFloatAsState(
                             targetValue = if (miniReady) 1f else 0f,
-                            animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
                             label = "miniPlayerPop"
                         )
                         Box(
@@ -1287,6 +1371,26 @@ fun PulseTubeApp(
                 )
             }
             val activePopupRelease = updateSnapshot.popupRelease
+            // New listener: ask for their name once the entry screen is done (animated in and out; not over an update popup)
+            val settingsLoaded by viewModel.settingsLoaded.collectAsStateWithLifecycle()
+            com.example.ui.components.NamePopup(
+                visible = shouldAskForName(
+                    settingsLoaded = settingsLoaded,
+                    entryFinished = entryFinished && entryModeToShow == null,
+                    hasAskedForName = userSettings.hasAskedForName,
+                    userName = userSettings.userName
+                ) && activePopupRelease == null,
+                title = "What should we call you?",
+                message = "Your name shows up in your greeting on Home. You can change it any time in Settings.",
+                initialName = "",
+                confirmLabel = "Continue",
+                dismissLabel = "Skip",
+                onConfirm = { name ->
+                    viewModel.updateSettings { it.copy(userName = name, hasAskedForName = true) }
+                },
+                onDismiss = { viewModel.updateSettings { it.copy(hasAskedForName = true) } },
+                fieldTag = "name_prompt_field"
+            )
             if (activePopupRelease != null && entryModeToShow == null) {
                 com.example.ui.components.UpdateDialog(
                     currentVersion = updateSnapshot.currentVersion,
@@ -1300,4 +1404,11 @@ fun PulseTubeApp(
             }
         }
     }
+}
+
+private fun tabRank(d: androidx.navigation.NavDestination): Int = when {
+    d.hasRoute<DiscoverRoute>() -> 0
+    d.hasRoute<LibraryRoute>() -> 1
+    d.hasRoute<SearchRoute>() -> 2
+    else -> -1
 }

@@ -53,6 +53,7 @@ object NetworkResilience {
             .writeTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .addInterceptor(OfflineModeInterceptor())
             .addInterceptor(RetryInterceptor())
             .build()
     }

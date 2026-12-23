@@ -63,6 +63,8 @@ object PlaybackDiagnostics {
         audioTrackEncoding = encoding
         audioTrackSampleRate = sampleRate
         audioTrackChannels = channels
+        // Only the active deck reports here; the Atmos engine reads the same AudioTrack to tell passthrough from decoded.
+        com.example.player.atmos.AtmosPlaybackEngine.onAudioTrack(encoding, sampleRate, channels)
     }
 
     fun clearAudioTrack() = recordAudioTrack(0, 0, 0)

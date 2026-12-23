@@ -6,7 +6,9 @@ data class SettingsSearchEntry(
     val section: String,
     val title: String,
     val description: String,
-    val keywords: String = ""
+    val keywords: String = "",
+    /** Title of the row on the page to scroll to and flash, when it differs from [title] (see SettingsFocus). */
+    val focus: String = title
 ) {
     /** Name of the settings page the entry lives on, for the result subtitle. */
     val pageName: String
@@ -19,6 +21,7 @@ data class SettingsSearchEntry(
             SettingsRoute.Experimental -> "Experimental Features"
             SettingsRoute.About -> "About"
             SettingsRoute.Updates -> "App Updates"
+            SettingsRoute.SoundEq -> "Sound & EQ"
             else -> "Settings"
         }
 }
@@ -44,7 +47,7 @@ object SettingsSearch {
         }.sortedByDescending { it.second }.map { it.first }.take(25)
     }
 
-    val entries: List<SettingsSearchEntry> = listOf(
+    private val curated: List<SettingsSearchEntry> = listOf(
         SettingsSearchEntry(SettingsRoute.Appearance, "Theme & Typography", "Theme mode", "System follows your phone. AMOLED uses pure black.", ""),
         SettingsSearchEntry(SettingsRoute.Appearance, "Theme & Typography", "UI Theme", "Glass UI uses Liquid Glass and floating pills. Material 3 Expressive uses tonal surfaces and wavy loaders.", "glass ui material 3 expressive"),
         SettingsSearchEntry(SettingsRoute.Appearance, "Theme & Typography", "Lyrics text style", "Choose typography personality for synced and static lyrics", ""),
@@ -54,6 +57,8 @@ object SettingsSearch {
         SettingsSearchEntry(SettingsRoute.Appearance, "Theme & Typography", "iOS-Style Translucent Material", "Managed by Glass UI. Material 3 Expressive uses clean tonal surfaces.", "glass ui blur"),
         SettingsSearchEntry(SettingsRoute.Appearance, "Theme & Typography", "Lightweight / Classic Effects", "Turn off live Haze blur, Liquid Glass refraction, and GPU swirl shaders for locked 60/120fps and lower battery use", "performance fps lag classic blur battery smooth"),
         SettingsSearchEntry(SettingsRoute.Appearance, "Theme & Typography", "Dynamic Song Wallpaper", "Tint background atmosphere, seekbars, and glows with current song colors", ""),
+        SettingsSearchEntry(SettingsRoute.Playback, "Dolby Atmos", "Dolby Atmos", "Play genuine Atmos versions of tracks from your Atmos addon", "atmos dolby spatial surround eac3 joc addon"),
+        SettingsSearchEntry(SettingsRoute.Appearance, "Theme & Typography", "App logo", "Choose the icon shown on your home screen", "icon launcher logo nitrous mercury prism static mixtape"),
         SettingsSearchEntry(SettingsRoute.Appearance, "Navigation & Dock", "Modern Floating Docks Navigation", "Material 3 uses a floating Material 3 navigation bar.", ""),
         SettingsSearchEntry(SettingsRoute.Appearance, "Navigation & Dock", "Hide Navigation Tabs", "Hide bottom tabs for an edge-to-edge, distraction-free viewing experience", ""),
         SettingsSearchEntry(SettingsRoute.Appearance, "Navigation & Dock", "Mini Player Squircle Artwork", "Keep mini player album art strictly static squircle with no rotating or spinning animation", ""),
@@ -61,6 +66,9 @@ object SettingsSearch {
         SettingsSearchEntry(SettingsRoute.Appearance, "Navigation & Dock", "Tap Mini Player Cover for Lyrics", "Tapping the mini player cover opens Now Playing straight to live lyrics", ""),
         SettingsSearchEntry(SettingsRoute.Appearance, "Artwork & Dynamic Canvas", "Artwork Resolution", "Choose cover art sharpness. Lower resolutions reduce RAM and GPU usage.", ""),
         SettingsSearchEntry(SettingsRoute.Appearance, "Artwork & Dynamic Canvas", "Full-Screen Edge-to-Edge Artwork", "Bleed static and animated cover art edge-to-edge behind the player controls", ""),
+        SettingsSearchEntry(SettingsRoute.Appearance, "Album Screen", "Album Layout", "Square edge-to-edge cover that melts into the cover colour, centred title, Shuffle / Play / Add buttons", "album screen layout cover"),
+        SettingsSearchEntry(SettingsRoute.Appearance, "Album Screen", "Album Colour", "Where the album page colour comes from: the cover as it is, a more vivid version, a dark tint of it, or plain black", "album colour color background vivid black"),
+        SettingsSearchEntry(SettingsRoute.Appearance, "Album Screen", "Album Track Rows", "Show a track number or a small cover at the start of each song", "album track numbers covers"),
         SettingsSearchEntry(SettingsRoute.Appearance, "Artwork & Dynamic Canvas", "Gradient Blur on Canvas", "Seamlessly blend video canvas bottom into ambient background gradients", ""),
         SettingsSearchEntry(SettingsRoute.Appearance, "Artwork & Dynamic Canvas", "Tactile Haptics", "Subtle tactile click feedback for scrubbing seekbars and tapping buttons", ""),
         SettingsSearchEntry(SettingsRoute.Playback, "Streaming quality", "Stream quality", "", ""),
@@ -74,13 +82,15 @@ object SettingsSearch {
         SettingsSearchEntry(SettingsRoute.Playback, "Queue & Autoplay", "Crossfade curve", "", ""),
         SettingsSearchEntry(SettingsRoute.Playback, "Queue & Autoplay", "DJ-style transition", "", ""),
         SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "Equalizer", "", ""),
-        SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "EQ preset", "Profile: \${settings.equalizerPreset}", ""),
+        SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "Play through", "Choose the output the music is sent to: speaker, Bluetooth, wired headphones or a USB DAC", "output device speaker bluetooth headphones usb dac route switch audio device"),
+        SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "Connect a device", "Pair a Bluetooth speaker or headphones in Android's settings", "bluetooth pair connect speaker headphones"),
+        SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "EQ preset", "Choose an equalizer profile", ""),
         SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "AutoEq headphone correction", "Correct your headphones towards a neutral sound with a profile from the AutoEq project", "autoeq auto eq headphone correction oratory1990 crinacle rtings parametric profile import"),
         SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "Preamp", "Raise (+) with a loudness boost or lower (-) the whole signal before the output", ""),
         SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "Switch profile automatically", "Load a different EQ for Bluetooth, wired headphones, USB DAC or the phone speaker", "output device bluetooth wired usb dac speaker headphones profile automatic switch"),
-        SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "Per-output EQ profiles", "Separate EQ and AutoEq settings for each output", "device speaker bluetooth wired usb dac per output profile customize"),
-        SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "AutoEq correction strength", "Reduce headphone correction without turning it off", "autoeq strength intensity slider percent correction"),
-        SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "Frequency response graph", "Measured, target and corrected response of the applied EQ", "graph curve response frequency measured target corrected"),
+        SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "Per-output EQ profiles", "Separate EQ and AutoEq settings for each output", "device speaker bluetooth wired usb dac per output profile customize", focus = "Switch profile automatically"),
+        SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "AutoEq correction strength", "Reduce headphone correction without turning it off", "autoeq strength intensity slider percent correction", focus = "Correction strength"),
+        SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "Frequency response graph", "Measured, target and corrected response of the applied EQ", "graph curve response frequency measured target corrected", focus = "Frequency response"),
         SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "Custom parametric EQ", "Edit bands: filter type, frequency, gain and Q; import and export", "parametric equalizer bands peak shelf frequency gain q import export preset"),
         SettingsSearchEntry(SettingsRoute.SoundEq, "Sound & EQ", "Audio diagnostics", "Output, sample rate, DSP state, underruns and errors", "diagnostics underrun errors sample rate channels dsp status debug"),
         SettingsSearchEntry(SettingsRoute.Playback, "Sound engine", "Skip silence", "Cut silent gaps and long quiet intros inside tracks", ""),
@@ -94,7 +104,7 @@ object SettingsSearch {
         SettingsSearchEntry(SettingsRoute.Playback, "Sound engine", "Player volume", "Master gain inside Mixtape, on top of the phone volume", ""),
         SettingsSearchEntry(SettingsRoute.Playback, "Sound engine", "Audio Normalization (ReplayGain / EBU R128)", "Keep loudness consistent between quiet lossless masters and loud releases without squashing dynamics", ""),
         SettingsSearchEntry(SettingsRoute.Playback, "Sound engine", "Target loudness level", "-14 LUFS is standard streaming loudness; -16 / -18 LUFS gives audiophile releases extra headroom", ""),
-        SettingsSearchEntry(SettingsRoute.Lyrics, "Display & 60 FPS Engine", "Font Size Scale", "\${(settings.lyricsFontScale * 100).toInt()}% scale factor", ""),
+        SettingsSearchEntry(SettingsRoute.Lyrics, "Display & 60 FPS Engine", "Font Size Scale", "Make lyrics larger or smaller", ""),
         SettingsSearchEntry(SettingsRoute.Lyrics, "Display & 60 FPS Engine", "Bold Lyrics Typography", "Make active and background lyric words bolder and more legible", ""),
         SettingsSearchEntry(SettingsRoute.Lyrics, "Display & 60 FPS Engine", "Animated Fluid Rotating Artwork in Lyrics", "Show rotating album artwork floating in lyrics view with ambient fluid gradient backdrop", ""),
         SettingsSearchEntry(SettingsRoute.Lyrics, "Display & 60 FPS Engine", "Animation & Syllable Engine", "", ""),
@@ -104,17 +114,17 @@ object SettingsSearch {
         SettingsSearchEntry(SettingsRoute.Lyrics, "Provider Pipeline & Fallback", "Preferred Provider / Fallback", "Prioritize provider for synced TTML / LRC timestamps with robust LRCLIB fallback", ""),
         SettingsSearchEntry(SettingsRoute.Library, "Playlist Import", "Import Spotify & YT Music Playlist", "Paste a Spotify or YouTube Music playlist link to import all tracks into your queue", ""),
         SettingsSearchEntry(SettingsRoute.Library, "Local Files & Storage", "Include Local Audio Files", "Adds an \\\"On this device\\\" playlist with the songs stored on your phone: FLAC, WAV, ALAC, MP3, AAC, OGG (Library > Playlists)", ""),
-        SettingsSearchEntry(SettingsRoute.Library, "Local Files & Storage", "Custom Download Folder", "Android/data/<app>/files/Music/Mixtape", ""),
-        SettingsSearchEntry(SettingsRoute.Library, "Downloads & Offline", "Downloads", "Songs are saved in the app's Music folder for offline listening. Use the download button in the player. Using \${", ""),
-        SettingsSearchEntry(SettingsRoute.Library, "Downloads & Offline", "Offline Cache Limit", "Storage reserved for pre-buffered audio. Used: \${", ""),
+        SettingsSearchEntry(SettingsRoute.Library, "Local Files & Storage", "Custom Download Folder", "Choose where downloaded songs are saved", ""),
+        SettingsSearchEntry(SettingsRoute.Library, "Downloads & Offline", "Downloads", "Songs are saved in the app's Music folder for offline listening. Use the download button in the player.", ""),
+        SettingsSearchEntry(SettingsRoute.Library, "Downloads & Offline", "Offline Cache Limit", "Storage reserved for pre-buffered audio", ""),
         SettingsSearchEntry(SettingsRoute.Library, "Downloads & Offline", "Cache liked songs", "Keeps your newest liked songs saved in the offline cache so they keep playing on a bad connection. Only on Wi-Fi / unmetered networks; uses the cache limit above.", ""),
         SettingsSearchEntry(SettingsRoute.Library, "Downloads & Offline", "Cache Top 25 Most Played + Liked on Wi-Fi", "Smart rule: keep your 25 most played songs & favorites pre-cached automatically over Wi-Fi", ""),
         SettingsSearchEntry(SettingsRoute.Library, "Backup & Restore", "Export Backup (.mixtape.json)", "Save Playlists, Liked Songs, Listening Stats, Per-Song EQ, and Settings to a portable file (never includes account cookies)", ""),
         SettingsSearchEntry(SettingsRoute.Library, "Backup & Restore", "Restore from Backup", "Import and merge playlists, likes, play counts, and visual/audio preferences from a .mixtape JSON file", ""),
-        SettingsSearchEntry(SettingsRoute.Library, "Backup & Restore", "Clear Player Cache", "Delete pre-buffered audio. The song playing and the next one are kept.", ""),
-        SettingsSearchEntry(SettingsRoute.Library, "Backup & Restore", "Clear Canvas Cache", "Delete canvas and animated-artwork videos and remembered canvas lookups.", ""),
-        SettingsSearchEntry(SettingsRoute.Library, "Backup & Restore", "Clear Thumbnail Cache", "Delete cached album artwork.", ""),
-        SettingsSearchEntry(SettingsRoute.Library, "Backup & Restore", "Clear Cache & Temporary Files", "Everything above plus temporary files. Downloads and playlists are kept.", ""),
+        SettingsSearchEntry(SettingsRoute.Library, "Backup & Restore", "Clear Player cache", "Delete pre-buffered audio. The song playing and the next one are kept.", ""),
+        SettingsSearchEntry(SettingsRoute.Library, "Backup & Restore", "Clear Canvas cache", "Delete canvas and animated-artwork videos and remembered canvas lookups.", ""),
+        SettingsSearchEntry(SettingsRoute.Library, "Backup & Restore", "Clear Thumbnail cache", "Delete cached album artwork.", ""),
+        SettingsSearchEntry(SettingsRoute.Library, "Backup & Restore", "Clear Everything above and temporary files", "Everything above plus temporary files. Downloads and playlists are kept.", ""),
         SettingsSearchEntry(SettingsRoute.Integrations, "Social & Scrobbling", "Last.fm Scrobbler", "Needs a Last.fm sign-in. Not available in this beta.", ""),
         SettingsSearchEntry(SettingsRoute.Integrations, "Social & Scrobbling", "Discord Rich Presence", "Show what you are listening to on your Discord profile (song, artist & elapsed bar).", "discord rpc rich presence"),
         SettingsSearchEntry(SettingsRoute.Integrations, "Motion & Video Loops", "Animated artwork", "Looping cover videos from Apple Music. No account needed", ""),
@@ -127,8 +137,13 @@ object SettingsSearch {
         SettingsSearchEntry(SettingsRoute.About, "Legal & Open Source", "Open Source Licenses", "GPL-3.0, Apache 2.0, MIT, SIL OFL 1.1, and third-party SDK notices", "licenses licences open source legal notices copyright"),
         SettingsSearchEntry(SettingsRoute.Updates, "App Updates", "Check for updates", "Check GitHub for new stable Mixtape releases, verify signatures, and install updates", "update version release download install stable channel"),
         SettingsSearchEntry(SettingsRoute.Updates, "App Updates", "Automatic update checks", "Periodically check for stable updates in the background", "auto update notification channel"),
-        SettingsSearchEntry(SettingsRoute.Experimental, "Experimental Features", "Fluid Stereo", "Wide, moving stereo field", "fluid stereo spatial"),
-        SettingsSearchEntry(SettingsRoute.Experimental, "Experimental Features", "3D Spatial Audio", "Head-tracked spatial sound", "3d spatial surround"),
-        SettingsSearchEntry(SettingsRoute.Experimental, "Experimental Features", "Skull Crusher", "Extra bass boost", "bass skull crusher"),
+        SettingsSearchEntry(SettingsRoute.Experimental, "Experimental Features", "Fluid Stereo", "Wide, moving stereo field", "fluid stereo spatial", focus = "Fluid Stereo: Sound That Flows"),
+        SettingsSearchEntry(SettingsRoute.Experimental, "Experimental Features", "3D Spatial Audio", "Head-tracked spatial sound", "3d spatial surround", focus = "3D Spatial Audio — Sound All Around You"),
+        SettingsSearchEntry(SettingsRoute.Experimental, "Experimental Features", "Skull Crusher", "Extra bass boost", "bass skull crusher", focus = "Skull Crusher — Extreme Bass"),
     )
+
+    /** The hand-written entries, plus every settings row the build found that none of them already points at. */
+    val entries: List<SettingsSearchEntry> = curated + GeneratedSettingsIndex.entries.filter { found ->
+        curated.none { it.route == found.route && (it.title.equals(found.title, true) || it.focus.equals(found.title, true)) }
+    }
 }

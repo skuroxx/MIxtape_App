@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
+import com.example.data.model.displayArtists
 import com.example.ui.components.rubberBand
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -354,11 +357,11 @@ fun StatsScreen(
                                     color = Mx.ink
                                 )
                                 Text(
-                                    text = leadSong.artist,
+                                    text = displayArtists(leadSong.artist),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Mx.mist,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                                 )
                             }
                             Surface(
@@ -418,9 +421,13 @@ fun StatsScreen(
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
-                            if (artist.artworkUrl.isNotBlank()) {
+                            val imageContext = androidx.compose.ui.platform.LocalContext.current
+                            val artistImage by androidx.compose.runtime.produceState(artist.artworkUrl, artist.name) {
+                                com.example.data.music.ArtistImages.find(imageContext, artist.name)?.let { value = it }
+                            }
+                            if (artistImage.isNotBlank()) {
                                 ArtworkImage(
-                                    url = artist.artworkUrl,
+                                    url = artistImage,
                                     contentDescription = artist.name,
                                     decodeSizePx = 128,
                                     shape = CircleShape,
@@ -442,7 +449,7 @@ fun StatsScreen(
                                         color = Mx.ink,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1f).mxMarquee()
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
@@ -517,14 +524,14 @@ fun StatsScreen(
                                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = Mx.ink,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                             )
                             Text(
-                                text = song.artist,
+                                text = displayArtists(song.artist),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Mx.mist,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                             )
                         }
                         Spacer(Modifier.width(8.dp))

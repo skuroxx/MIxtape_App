@@ -111,6 +111,8 @@ class PulsePlayerController private constructor(
     private var sessionSaveJob: Job? = null
     private var queueWarmJob: Job? = null
     @Volatile private var preferredQuality: AudioQualityProfile = AudioQualityProfile.HIGH
+    /** Dolby Atmos setup from Settings (null = off). Applied per stream by [atmosForPlayback]. */
+    @Volatile private var atmosConfig: com.example.data.atmos.AtmosConfig? = null
     private var connectivityCallback: android.net.ConnectivityManager.NetworkCallback? = null
 
     @Volatile private var pendingSeekTargetMs: Long = -1L
@@ -180,9 +182,33 @@ class PulsePlayerController private constructor(
      * Sequential queues only (shuffle picks its next song at random), and it waits so the current and next song own
      * the connection first.
      */
+    private var thirdAheadJob: kotlinx.coroutines.Job? = null
+
+    /** On unmetered networks, when the listener is not skipping a lot, also look up the third song ahead. */
+    private fun resolveThirdAhead(nextIndex: Int) {
+        val st = _playbackState.value
+        if (st.shuffleEnabled || st.repeatMode == RepeatModeState.ONE || isMeteredNow() || skippedRecentTracks.size >= 3) return
+        if (!OfflinePolicy.allowsNetworkLookahead(com.example.net.OfflineMode.enabled)) return
+        val track = st.queue.getOrNull(nextIndex + 2) ?: return
+        if (com.example.data.local.LocalMusic.uriFor(track.videoId) != null ||
+            com.example.download.TrackDownloads.fileFor(track.videoId) != null
+        ) return
+        thirdAheadJob?.cancel()
+        thirdAheadJob = scope.launch {
+            delay(4_000L)
+            repository.resolveAudioStream(
+                track.videoId, effectiveQuality(),
+                trackTitle = track.title, trackArtist = track.artist, trackDurationSec = track.durationSeconds
+            ).getOrNull()?.let { AudioCache.recordResolvedStream(appContext, track.videoId, it) }
+        }
+    }
+
     private fun warmSongAfter(nextIndex: Int) {
+        resolveThirdAhead(nextIndex)
         val st = _playbackState.value
         if (st.shuffleEnabled || st.repeatMode == RepeatModeState.ONE) return
+        if (!OfflinePolicy.allowsNetworkLookahead(com.example.net.OfflineMode.enabled)) return
+        if (!PrefetchPolicyRules.allowsLookaheadResolve(prefetchDataPolicy, isMeteredNow())) return
         val track = st.queue.getOrNull(nextIndex + 1) ?: return
         if (!warmAheadTracker.tryBegin(track.videoId)) return
         warmAheadJob?.cancel()
@@ -201,7 +227,8 @@ class PulsePlayerController private constructor(
                 }
                 val result = repository.resolveAudioStream(
                     track.videoId, effectiveQuality(),
-                    trackTitle = track.title, trackArtist = track.artist, trackDurationSec = track.durationSeconds
+                    trackTitle = track.title, trackArtist = track.artist, trackDurationSec = track.durationSeconds,
+                    atmos = atmosForPlayback()
                 )
                 if (result.isFailure) {
                     warmAheadTracker.clearIfMatches(track.videoId)
@@ -215,6 +242,37 @@ class PulsePlayerController private constructor(
 
     /** Songs skipped in a row because they were unavailable everywhere; caps a queue made only of dead tracks. */
     private var consecutiveUnavailableSkips = 0
+
+    /** The "Reconnecting, attempt N of M" line, from string resources so it can be translated. */
+    private fun retryStatusText(attempt: Int, maxAttempts: Int, waitingForNetwork: Boolean): String {
+        val max = maxAttempts.coerceAtLeast(1)
+        val n = attempt.coerceIn(1, max)
+        return appContext.getString(
+            if (waitingForNetwork) com.example.R.string.retry_waiting_connection else com.example.R.string.retry_reconnecting,
+            n, max
+        )
+    }
+
+    /** The current song cannot play offline: skip to the next one that can, or say why nothing plays. */
+    private fun handleOfflineUnavailable(track: TrackItem, startPaused: Boolean) {
+        PlaybackDiagnostics.recordLifecycle("offline_unavailable track=${track.videoId}")
+        if (startPaused) { onPrewarmFailed(track); return }
+        if (skipUnavailableTrack(track)) return
+        _playbackState.update {
+            it.copy(isBuffering = false, isPlaying = false, statusMessage = null, errorMessage = appContext.getString(com.example.R.string.error_not_available_offline))
+        }
+    }
+
+    /** Settings > Playback > Offline mode was switched. On: stop all look-ahead work. Off: pick the preload back up. */
+    fun onOfflineModeChanged(on: Boolean) {
+        if (on) {
+            warmAheadJob?.cancel()
+            prefetchJob?.cancel()
+            decorativePrefetchJob?.cancel()
+        } else {
+            refreshPreload()
+        }
+    }
 
     /** @return true when the problem was handled (skipped, or the user already moved on); false = show the error. */
     private fun skipUnavailableTrack(track: TrackItem): Boolean {
@@ -244,6 +302,20 @@ class PulsePlayerController private constructor(
     @Volatile var backgroundPlaybackEnabled: Boolean = true
     /** Settings > "Retry on network loss": wait for the network and resume by itself. */
     @Volatile var autoRetryOnNetwork: Boolean = true
+    /** Settings > Playback > Prefetch on mobile data. Only consulted while the active network is metered. */
+    @Volatile var prefetchDataPolicy: PrefetchDataPolicy = PrefetchDataPolicy.SMALLER_LOOKAHEAD
+
+    /**
+     * The single place that answers "does the listener want sound right now". Read it where a delayed job decides
+     * whether it may start audio. It is derived on demand and not stored: a pause during an error backoff produces no
+     * player callback (isPlaying was already false), so a stored flag would go stale exactly when it matters.
+     */
+    fun userIntent(): PlaybackIntent =
+        PlaybackIntentPolicy.resolve(_playbackState.value.currentTrack != null, activePlayWhenReady())
+
+    private fun isMeteredNow(): Boolean = runCatching {
+        (appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+    }.getOrDefault(false)
     /** Settings > "Shuffle unplayed first": shuffle never repeats a song until every song played once. */
     @Volatile var shuffleUnplayedFirst: Boolean = true
     /** Settings > "Auto-clear played": drop finished songs from the queue (one is kept so Previous works). */
@@ -395,7 +467,15 @@ class PulsePlayerController private constructor(
     private fun usbDirectEngaged(): Boolean = com.example.player.usb.UsbDirectConfig.enabled && SoundEngine.usbDac.value != null
 
     private fun isCrossfadeEligibleMode(state: PlaybackState): Boolean =
-        crossfadeMs > 0L && !SoundEngine.config.value.direct && !usbDirectEngaged() && state.repeatMode != RepeatModeState.ONE
+        TransitionPolicy.isCrossfadeEligible(
+            crossfadeMs = crossfadeMs,
+            directMode = SoundEngine.config.value.direct,
+            usbDirectEngaged = usbDirectEngaged(),
+            repeatOne = state.repeatMode == RepeatModeState.ONE,
+            activeModuleId = activeModuleId,
+            preloadedModuleId = preloadedModuleId,
+            atmosModuleId = com.example.data.atmos.AtmosProvider.MODULE_ID
+        )
 
     /** Pushes the playback settings (Settings > Audio & Playback) into the player. */
     fun applyTuning(
@@ -410,7 +490,8 @@ class PulsePlayerController private constructor(
     ) {
         val parsedCurve = CrossfadeCurve.fromLabel(crossfadeCurve)
         crossfadeEngine.curve = parsedCurve
-        crossfadeEngine.djMode = djTransition || parsedCurve == CrossfadeCurve.DJ_EQ_CUT
+        // The switch alone decides the filter sweep (the DJ EQ Cut curve turns it on from Settings), so it can really be turned off.
+        crossfadeEngine.djMode = djTransition
         val prevCrossfadeMs = crossfadeMs
         crossfadeMs = crossfadeSeconds.coerceIn(0, 12) * 1000L
         if (crossfadeMs <= 0L && (crossfadeEngine.isActive || prevCrossfadeMs > 0L)) {
@@ -765,6 +846,7 @@ class PulsePlayerController private constructor(
     ) {
         activeProfileId = profileId
         activeModuleId = moduleId
+        com.example.player.atmos.AtmosPlaybackEngine.onActiveStream(moduleId == com.example.data.atmos.AtmosProvider.MODULE_ID)
         activeStreamUrl = streamUrl
         activePlaybackUri = playbackUri
         activeCacheKey = cacheKey
@@ -898,6 +980,9 @@ class PulsePlayerController private constructor(
         val nextId = nextTrack.videoId
         if (nextId == currentTrack.videoId && state.queue.size <= 1) return
         if (nextId != preloadedNextId || nextIdx != preloadedNextIndex) return
+        // A Dolby bitstream cannot be mixed: passthrough ignores the volume the fade drives, and two decks would open two
+        // compressed streams at once. Transitions that involve an Atmos track stay gapless instead of crossfading.
+        if (TransitionPolicy.involvesAtmos(activeModuleId, preloadedModuleId, com.example.data.atmos.AtmosProvider.MODULE_ID)) return
 
         val effectiveFadeMs = minOf(wantMs, durMs / 3L).coerceAtLeast(1_000L)
         val remainingMs = durMs - posMs
@@ -1389,7 +1474,17 @@ class PulsePlayerController private constructor(
             return
         }
         if (currentTrack != null) {
-            if (StreamFailureClassifier.blamesStream(category)) {
+            if (activeModuleId == com.example.data.atmos.AtmosProvider.MODULE_ID && !networkProblem) {
+                // Decoder / audio-track / format failures do not "blame the stream" for YouTube, but for Atmos they mean
+                // this device cannot play it: without this the retry would resolve the same Atmos stream again.
+                repository.reportAtmosFailure(
+                    currentTrack.videoId,
+                    hard = category == StreamFailureCategory.DECODER_FAILURE ||
+                        category == StreamFailureCategory.AUDIO_RENDERER_FAILURE ||
+                        category == StreamFailureCategory.UNSUPPORTED_MEDIA_FORMAT ||
+                        category == StreamFailureCategory.MALFORMED_MEDIA
+                )
+            } else if (StreamFailureClassifier.blamesStream(category)) {
                 repository.reportPlaybackFailure(
                     currentTrack.videoId, activeProfileId, activeModuleId,
                     httpStatus = if (category == StreamFailureCategory.HTTP_AUTH_OR_EXPIRED_URL) 403 else null
@@ -1398,7 +1493,7 @@ class PulsePlayerController private constructor(
             if (networkProblem && !autoRetryOnNetwork) {
                 deckHost?.pauseActive() ?: mediaController?.pause()
                 _playbackState.update {
-                    it.copy(isBuffering = false, isPlaying = false, errorMessage = "Unable to connect. Please try again.")
+                    it.copy(isBuffering = false, isPlaying = false, statusMessage = null, errorMessage = appContext.getString(com.example.R.string.error_unable_to_connect))
                 }
                 return
             }
@@ -1417,24 +1512,32 @@ class PulsePlayerController private constructor(
                     it.copy(
                         isBuffering = true,
                         errorMessage = null,
-                        statusMessage = null
+                        statusMessage = retryStatusText(attempt, MAX_AUTO_RETRIES, networkProblem)
                     )
                 }
+                // A broken stream must not be reused by the retry: drop it and resolve a fresh one.
+                val brokenStream = com.example.audio.isImplausibleBitrate(_playbackState.value.audioBitrateKbps * 1000)
+                if (brokenStream) repository.reportPlaybackFailure(currentTrack.videoId, activeProfileId, activeModuleId, httpStatus = null)
                 retryJob?.cancel()
                 if (networkProblem) PlaybackDiagnostics.recordNetworkRecovery("retry_after_error")
                 retryJob = scope.launch {
                     delay(RETRY_BACKOFF_MS.getOrElse(attempt - 1) { 8_000L })
                     if (networkProblem) waitForNetwork(20_000L)
                     com.example.net.NetworkResilience.onNetworkChanged()
-                    if (trackGeneration.get() == trackGen &&
+                    val intent = userIntent()
+                    val sameTrack = trackGeneration.get() == trackGen &&
                         resolveGeneration.get() == resolveGen &&
                         _playbackState.value.currentTrack?.videoId == currentTrack.videoId
-                    ) {
+                    if (sameTrack && intent == PlaybackIntent.PAUSED) {
+                        // Paused (user, headset, or audio focus) while backing off: do not restart audio out loud. The
+                        // next Play resolves the track from the saved position, so just drop the retry spinner.
+                        _playbackState.update { it.copy(isBuffering = false, statusMessage = null) }
+                    } else if (TransitionPolicy.shouldResumeAfterRetry(sameTrack, intent == PlaybackIntent.PLAYING)) {
                         resolveAndPlayCurrent(
                             currentTrack,
-                            forceRefresh = !networkProblem || attempt > 1,
+                            forceRefresh = brokenStream || !networkProblem || attempt > 1,
                             resumePositionMs = resumeAt,
-                            evictCacheFirst = shouldEvictCache && attempt == 1
+                            evictCacheFirst = (brokenStream || shouldEvictCache) && attempt == 1
                         )
                     }
                 }
@@ -1448,7 +1551,9 @@ class PulsePlayerController private constructor(
             it.copy(
                 isBuffering = false,
                 isPlaying = false,
-                errorMessage = if (offline) "No connection. Playback resumes when you're back online." else "Unable to play this track. Please try again."
+                statusMessage = null,
+                errorMessage = if (offline) appContext.getString(com.example.R.string.error_no_connection_resumes) else appContext.getString(com.example.R.string.error_unable_to_play),
+                canTryAlternate = !offline && currentTrack != null
             )
         }
     }
@@ -1490,6 +1595,21 @@ class PulsePlayerController private constructor(
             com.example.player.usb.UsbDirectConfig.streamingState.collect { onNormalizationOwnerChanged() }
         }
         scope.launch {
+            repository.atmosConfig.collect { newConfig ->
+                val changed = atmosConfig != newConfig
+                atmosConfig = newConfig
+                // The first probe walks the codec list: do it here, off the playback path.
+                if (newConfig != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    com.example.player.atmos.AtmosPlaybackEngine.refresh(appContext)
+                }
+                // A preloaded next track was resolved under the old setting.
+                if (changed && (preloadedNextId != null || prefetchJob?.isActive == true)) {
+                    invalidatePreload()
+                    refreshPreload()
+                }
+            }
+        }
+        scope.launch {
             repository.audioQuality.collect { newQuality ->
                 val changed = preferredQuality != newQuality
                 preferredQuality = newQuality
@@ -1519,6 +1639,13 @@ class PulsePlayerController private constructor(
     }
 
     /** The stream profile to resolve with right now ("Auto" = best on Wi-Fi, normal on mobile data). */
+    /**
+     * The Atmos setup to use for a playback resolve, or null: setting off, or this device / output cannot play Atmos
+     * (then the addon is not even asked, so nothing is slowed down). Not used for downloads or offline caching.
+     */
+    private fun atmosForPlayback(): com.example.data.atmos.AtmosConfig? =
+        atmosConfig?.takeIf { com.example.player.atmos.AtmosPlaybackEngine.isEligible(appContext) }
+
     internal fun effectiveQuality(): AudioQualityProfile {
         if (SoundEngine.config.value.originalQuality) return AudioQualityProfile.HIGH
         val chosen = preferredQuality
@@ -1648,6 +1775,10 @@ class PulsePlayerController private constructor(
         val next = state.queue.getOrNull(nextIndex) ?: return
         if (next.videoId == current.videoId && state.queue.size <= 1) return
         if (next.videoId == lastPrefetchedId) return
+        val nextIsLocal = com.example.download.TrackDownloads.fileFor(next.videoId) != null ||
+            com.example.data.local.LocalMusic.uriFor(next.videoId) != null
+        if (!PrefetchPolicyRules.allowsNextPrefetch(prefetchDataPolicy, isMeteredNow(), nextIsLocal)) return
+        if (!nextIsLocal && !OfflinePolicy.allowsNetworkLookahead(com.example.net.OfflineMode.enabled)) return
         if (prefetchFailedForId == next.videoId && System.currentTimeMillis() - prefetchFailedAtMs < prefetchRetryDelayMs()) return
         lastPrefetchedId = next.videoId
         prefetchJob?.cancel()
@@ -1695,7 +1826,8 @@ class PulsePlayerController private constructor(
                         quality,
                         trackTitle = next.title,
                         trackArtist = next.artist,
-                        trackDurationSec = next.durationSeconds
+                        trackDurationSec = next.durationSeconds,
+                        atmos = atmosForPlayback()
                     )).getOrNull()
                 if (resolved != null) {
                     resolvedStream = resolved
@@ -1757,7 +1889,10 @@ class PulsePlayerController private constructor(
                     readiness = PrefetchReadiness.CACHE_WARMING,
                     transportLabel = transportLabel
                 )
-                AudioCache.warmDetailed(appContext, res, videoId = next.videoId)
+                AudioCache.warmDetailed(
+                    appContext, res, videoId = next.videoId,
+                    maxWarmBytes = PrefetchPolicyRules.warmByteCap(prefetchDataPolicy, isMeteredNow())
+                )
             }
 
             val stAfterWarm = _playbackState.value
@@ -1924,7 +2059,7 @@ class PulsePlayerController private constructor(
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(track.title)
-                    .setArtist(track.artist)
+                    .setArtist(com.example.data.model.displayArtists(track.artist))
                     .setAlbumTitle(track.album.ifBlank { "Mixtape" })
                     .apply { if (track.thumbnailUrl.isNotBlank()) setArtworkUri(Uri.parse(track.thumbnailUrl)) }
                     .build()
@@ -1944,7 +2079,7 @@ class PulsePlayerController private constructor(
     private fun metadataFor(track: TrackItem): MediaMetadata =
         MediaMetadata.Builder()
             .setTitle(track.title)
-            .setArtist(track.artist)
+            .setArtist(com.example.data.model.displayArtists(track.artist))
             .setAlbumTitle(track.album.ifBlank { "Mixtape" })
             .apply {
                 val art = ArtworkRegistry.hdUrl(track, 800)
@@ -1980,7 +2115,7 @@ class PulsePlayerController private constructor(
         scope.launch {
             val track = _playbackState.value.currentTrack ?: return@launch
             if (resolveJob?.isActive == true || retryJob?.isActive == true) return@launch
-            if (!isActiveTrackMedia(activeMediaId()) || activePlaybackState() != Player.STATE_BUFFERING || !activePlayWhenReady()) return@launch
+            if (!isActiveTrackMedia(activeMediaId()) || activePlaybackState() != Player.STATE_BUFFERING || userIntent() != PlaybackIntent.PLAYING) return@launch
             val key = activeCacheKey
             val clen = activeContentLengthBytes
             if (withContext(Dispatchers.IO) { AudioCache.isFullyCached(appContext, key, clen) }) return@launch // plays from disk
@@ -2223,7 +2358,7 @@ class PulsePlayerController private constructor(
         if (stuckRetries >= 3) {
             SafeLog.w("PulsePlayer", "Stuck buffering retry limit reached for ${track.videoId}")
             _playbackState.update {
-                it.copy(isBuffering = false, isPlaying = false, errorMessage = "Unable to play this track. Please try again.")
+                it.copy(isBuffering = false, isPlaying = false, errorMessage = appContext.getString(com.example.R.string.error_unable_to_play))
             }
             deckHost?.pauseActive() ?: mediaController?.pause()
             return
@@ -2822,6 +2957,11 @@ class PulsePlayerController private constructor(
     }
 
     fun pause() {
+        if (retryJob?.isActive == true) {
+            // A user pause while a retry is backing off must win: drop the retry and its spinner.
+            retryJob?.cancel()
+            _playbackState.update { it.copy(isBuffering = false, statusMessage = null) }
+        }
         if (crossfadeEngine.isFading) {
             crossfadeEngine.pauseFade()
         } else {
@@ -2949,6 +3089,11 @@ class PulsePlayerController private constructor(
             Player.REPEAT_MODE_OFF
         }
         deckHost?.setRepeatMode(repeatModeInt) ?: run { mediaController?.repeatMode = repeatModeInt }
+        if (_playbackState.value.repeatMode == RepeatModeState.ONE &&
+            !(isMeteredNow() && prefetchDataPolicy == PrefetchDataPolicy.WIFI_ONLY)
+        ) {
+            _playbackState.value.currentTrack?.let { SmartCache.finish(appContext, it.videoId) }
+        }
         if (_playbackState.value.repeatMode == RepeatModeState.ONE && crossfadeEngine.phase == CrossfadeEngine.Phase.PREPARING) {
             cancelCrossfade(clearStandby = true)
         }
@@ -2973,9 +3118,16 @@ class PulsePlayerController private constructor(
 
     fun retryCurrentTrack() {
         val track = _playbackState.value.currentTrack ?: return
+        val alternate = _playbackState.value.canTryAlternate
         _playbackState.update { it.copy(statusMessage = null) }
         pendingTransitionStartMs = android.os.SystemClock.elapsedRealtime()
-        resolveAndPlayCurrent(track, forceRefresh = true, evictCacheFirst = false)
+        if (alternate) {
+            // Automatic retries already failed on this stream: blame it (drops a bad substitute, rotates the extractor
+            // or client, invalidates the saved URL) and drop its cached bytes, so this start gets a different version.
+            PlaybackDiagnostics.recordLifecycle("alternate_version track=${track.videoId}")
+            repository.reportPlaybackFailure(track.videoId, activeProfileId, activeModuleId)
+        }
+        resolveAndPlayCurrent(track, forceRefresh = true, evictCacheFirst = alternate)
     }
 
     private var sleepTimerJob: Job? = null
@@ -3146,6 +3298,7 @@ class PulsePlayerController private constructor(
         if (track == null) return
         val listenedMs = activePositionMs()
         if (listenedMs in 0L..20_000L) {
+            CachePriority.noteSkipped(track.videoId)
             val key = firstArtistOf(track.artist)
             if (key.isNotBlank()) skippedArtists[key] = (skippedArtists[key] ?: 0) + 1
             skippedRecentTracks.removeAll { it.videoId == track.videoId }
@@ -3271,6 +3424,7 @@ class PulsePlayerController private constructor(
                 it.copy(
                     isBuffering = !startPaused && !hasImmediateAudioForTrack(track),
                     errorMessage = null,
+                    canTryAlternate = false,
                     activeFormatBadge = if (startPaused) it.activeFormatBadge else "",
                     audioBitrateKbps = if (startPaused) it.audioBitrateKbps else 0,
                     audioSampleRateHz = if (startPaused) it.audioSampleRateHz else 0,
@@ -3319,6 +3473,25 @@ class PulsePlayerController private constructor(
                 }
             }
 
+            // Offline mode: only a fully cached song may start, and nothing below this point may use the network.
+            if (com.example.net.OfflineMode.enabled) {
+                val fullyCached = withContext(Dispatchers.IO) {
+                    AudioCache.getPersistedStream(appContext, track.videoId)?.let {
+                        AudioCache.isFullyCached(appContext, it.cacheKey, it.contentLengthBytes)
+                    } ?: false
+                }
+                if (trackGeneration.get() != trackGen || resolveGeneration.get() != resolveGen) return@launch
+                if (OfflinePolicy.canPlay(true, false, fullyCached) && !forceRefresh) {
+                    val startPos = pendingInitialSeekMs.takeIf { it > 0L } ?: resumePositionMs
+                    if (tryPlayFromReusableStream(track, startPos, trackGen, resolveGen, startPaused)) {
+                        pendingInitialSeekMs = 0L
+                        return@launch
+                    }
+                }
+                handleOfflineUnavailable(track, startPaused)
+                return@launch
+            }
+
             if (forceRefresh && evictCacheFirst) {
                 AudioCache.evict(
                     appContext,
@@ -3352,7 +3525,8 @@ class PulsePlayerController private constructor(
                     forceRefresh = forceRefresh,
                     trackTitle = track.title,
                     trackArtist = track.artist,
-                    trackDurationSec = track.durationSeconds
+                    trackDurationSec = track.durationSeconds,
+                    atmos = atmosForPlayback()
                 )
             if (trackGeneration.get() != trackGen || resolveGeneration.get() != resolveGen) {
                 controllerDeferred?.cancel()
@@ -3370,7 +3544,7 @@ class PulsePlayerController private constructor(
                         it.copy(
                             isBuffering = false,
                             isPlaying = false,
-                            errorMessage = "Unable to play this track. Please try again."
+                            errorMessage = appContext.getString(com.example.R.string.error_unable_to_play)
                         )
                     }
                     return@onSuccess
@@ -3459,7 +3633,7 @@ class PulsePlayerController private constructor(
                     if (!skipUnavailableTrack(track)) {
                         stopStaleOrActiveController(track.videoId)
                         _playbackState.update {
-                            it.copy(isBuffering = false, isPlaying = false, errorMessage = "Unable to play this track. Please try again.")
+                            it.copy(isBuffering = false, isPlaying = false, errorMessage = appContext.getString(com.example.R.string.error_unable_to_play))
                         }
                     }
                     return@onFailure
@@ -3468,7 +3642,10 @@ class PulsePlayerController private constructor(
                 if (autoRetriedVideoId != track.videoId) { autoRetriedVideoId = track.videoId; autoRetryCount = 0 }
                 if (autoRetryCount < MAX_AUTO_RETRIES && (autoRetryOnNetwork || isOnline())) {
                     val attempt = ++autoRetryCount
-                    _playbackState.update { it.copy(isBuffering = true, errorMessage = null) }
+                    val waiting = autoRetryOnNetwork && !isOnline()
+                    _playbackState.update {
+                        it.copy(isBuffering = true, errorMessage = null, statusMessage = retryStatusText(attempt, MAX_AUTO_RETRIES, waiting))
+                    }
                     retryJob?.cancel()
                     retryJob = scope.launch {
                         delay(RETRY_BACKOFF_MS.getOrElse(attempt - 1) { 8_000L })
@@ -3488,7 +3665,9 @@ class PulsePlayerController private constructor(
                     it.copy(
                         isBuffering = false,
                         isPlaying = false,
-                        errorMessage = "Unable to play this track. Please try again."
+                        statusMessage = null,
+                        errorMessage = appContext.getString(com.example.R.string.error_unable_to_play),
+                        canTryAlternate = isOnline()
                     )
                 }
             }
@@ -3641,6 +3820,8 @@ class PulsePlayerController private constructor(
             ?: withContext(Dispatchers.IO) { AudioCache.getPersistedStream(appContext, track.videoId) })
             ?: return false
         if (candidateEntry.mediaStreamUrl.isBlank() || candidateEntry.playbackUri.isBlank()) return false
+        // The restored-session entry does not come through getPersistedStream, so check it here too.
+        if (com.example.audio.isImplausibleBitrate(candidateEntry.bitrateBps)) return false
 
         val durMs = track.durationSeconds * 1000L
         var safePos = startPosMs.coerceAtLeast(0L)
@@ -3825,6 +4006,8 @@ private val RETRY_BACKOFF_MS = longArrayOf(350L, 1_000L, 2_500L, 5_000L)
 private fun describeAudioFormat(f: androidx.media3.common.Format): String {
     val mime = f.sampleMimeType.orEmpty().lowercase()
     val codec = when {
+        mime.contains("eac3-joc") -> "DOLBY ATMOS"
+        mime.contains("eac3") || mime.contains("ec-3") -> "E-AC-3"
         mime.contains("flac") -> "FLAC"
         mime.contains("alac") -> "ALAC"
         mime.contains("mp4a") || mime.contains("aac") -> "AAC"

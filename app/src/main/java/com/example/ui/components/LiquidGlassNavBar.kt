@@ -4,6 +4,7 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -89,11 +90,13 @@ data class GlassNavItem(
 )
 
 // ---- Floating dock layout: mini player pill above a translucent liquid glass tab pill + round search button ----
-private val BarHeight = 64.dp
+private val BarHeight = 60.dp
 private val EdgeMargin = 16.dp
+/** Width of the three-tab pill: room for two icons and one icon with its name. */
+private val NavPillWidth = 248.dp
 private val RowGap = 10.dp
-private val StackGap = 8.dp
-private val BottomGap = 16.dp
+private val StackGap = 6.dp
+private val BottomGap = 12.dp
 private val PillInset = 4.dp
 
 /** Space the tab row takes above the system navigation bar (for the screen's bottom padding). */
@@ -109,7 +112,7 @@ private val PureGlassBackdrop = Color.Transparent
 private val FrostStyle: GlassStyle = GlassStyle.clear.then {
     shape(CircleShape)
     backgroundColor(PureGlassBackdrop)
-    tint(Color.White.copy(alpha = 0.05f))
+    tint(Color.White.copy(alpha = 0.015f))
     specularIntensity(0.76f)
     ambientResponse(0.36f)
     edgeSoftness(1.2.dp)
@@ -118,24 +121,7 @@ private val FrostStyle: GlassStyle = GlassStyle.clear.then {
         GlassOptics.clear.copy(
             refractionStrength = 0.55f,
             refractionDisplacement = 16.dp,
-            blurRadius = OpticalSizeValue.Fixed(6.dp)
-        )
-    )
-}
-
-private val NavBarLiquidGlassStyle: GlassStyle = GlassStyle.clear.then {
-    shape(CircleShape)
-    backgroundColor(PureGlassBackdrop)
-    tint(Color.White.copy(alpha = 0.04f))
-    specularIntensity(0.35f)
-    ambientResponse(0.25f)
-    edgeSoftness(0.5.dp)
-    edgeShadow(Color.Transparent)
-    optics(
-        GlassOptics.clear.copy(
-            refractionStrength = 0.62f,
-            refractionDisplacement = 18.dp,
-            blurRadius = OpticalSizeValue.Fixed(5.dp)
+            blurRadius = OpticalSizeValue.Fixed(0.5.dp)
         )
     )
 }
@@ -151,24 +137,15 @@ private val SliderLensGlassStyle: GlassStyle = GlassStyle.clear.then {
     edgeShadow(Color.Transparent)
     optics(
         GlassOptics.clear.copy(
-            refractionStrength = 0.48f,
-            refractionDisplacement = 14.dp,
-            blurRadius = OpticalSizeValue.Fixed(1.5.dp)
+            refractionStrength = 0.70f,
+            refractionDisplacement = 20.dp,
+            blurRadius = OpticalSizeValue.Fixed(0.5.dp)
         )
     )
 }
 
 private val FrostedSheenBrush = Brush.verticalGradient(
     listOf(Color.White.copy(alpha = 0.11f), Color.Transparent, Color.White.copy(alpha = 0.05f))
-)
-private val FrostedBorderBrush = Brush.verticalGradient(
-    listOf(Color.White.copy(alpha = 0.48f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.20f))
-)
-private val NavBarSheenBrush = Brush.verticalGradient(
-    listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.White.copy(alpha = 0.05f))
-)
-private val NavBarBorderBrush = Brush.verticalGradient(
-    listOf(Color.White.copy(alpha = 0.56f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.24f))
 )
 private val SliderSheenBrush = Brush.verticalGradient(
     listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.03f), Color.White.copy(alpha = 0.07f))
@@ -200,7 +177,7 @@ fun GlassFreezeProvider(state: NavBarScrollState, content: @Composable () -> Uni
 
 fun Modifier.translucentLiquidGlass(hazeState: HazeState, shape: androidx.compose.ui.graphics.Shape = CircleShape): Modifier =
     composed {
-        val material3Ui = com.example.ui.theme.LocalMaterial3Ui.current
+        val material3Ui = false // clear glass in every theme
         if (material3Ui) {
             return@composed this
                 .shadow(elevation = 6.dp, shape = shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.30f))
@@ -211,12 +188,12 @@ fun Modifier.translucentLiquidGlass(hazeState: HazeState, shape: androidx.compos
         // v65: one frosted-glass recipe shared with the mini player and the player's bottom row (see MxGlass.kt).
         // Real Haze blur, no lens refraction and no specular rim (those drew the white ring), a song-tinted hairline,
         // and it freezes to a cheap smoked fill during fast flings / on weak devices / in solid mode.
-        this.hazeFrosted(hazeState, shape, blurDp = 22)
+        this.hazeFrosted(hazeState, shape, blurDp = 2, clear = true)
     }
 
 /**
  * The dock: [miniPlayer] floats on top, then a row with the fully translucent Liquid Glass tab pill
- * (Home, Library, Create) and a round Liquid Glass button for the last item (Search).
+ * (Home, Search, Library), icons only, the selected one also showing its name.
  *
  * While the user scrolls down ([isNavBarVisible] = false) the tab pill does not just disappear: it shrinks and
  * slides INTO the round search button, and the mini player glides down into the row and stretches to sit
@@ -237,7 +214,7 @@ fun LiquidGlassDock(
     miniPlayer: @Composable (compact: () -> Float) -> Unit
 ) {
     if (items.size < 2) return
-    val material3Ui = com.example.ui.theme.LocalMaterial3Ui.current
+    val material3Ui = false // clear glass in every theme
     if (material3Ui) {
         val density = LocalDensity.current
         val swipeUpPx = with(density) { 36.dp.toPx() }
@@ -309,9 +286,8 @@ fun LiquidGlassDock(
         }
         return
     }
-    val pillItems = items.dropLast(1)
-    val circleItem = items.last()
-    val circleIndex = items.lastIndex
+    val searchIndex = items.indexOfFirst { it.testTag == "nav_search" }.coerceAtLeast(0)
+    val searchItem = items[searchIndex]
     val density = LocalDensity.current
 
     // 0f = tab pill fully open, 1f = collapsed into the search circle (read only inside layout / graphicsLayer)
@@ -328,10 +304,11 @@ fun LiquidGlassDock(
 
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val rowWidth = maxWidth - sideMargin * 2
-        val pillFullWidth = rowWidth - BarHeight - RowGap
+        val pillFullWidth = minOf(rowWidth, NavPillWidth)
         val pillFullPx = with(density) { pillFullWidth.toPx() }.roundToInt()
         val barPx = with(density) { BarHeight.toPx() }
         val gapPx = with(density) { RowGap.toPx() }
+        val miniFullPx = with(density) { LiquidMiniPlayerHeight.toPx() }
         val stackPx = with(density) { (BarHeight + StackGap).toPx() }
 
         val swipeUpPx = with(density) { 36.dp.toPx() }
@@ -381,7 +358,11 @@ fun LiquidGlassDock(
                         // narrower by the search circle while collapsed, so it sits beside the circle
                         .layout { measurable, c ->
                             val w = (c.maxWidth - ((barPx + gapPx) * collapse.value).roundToInt()).coerceAtLeast(0)
-                            val placeable = measurable.measure(c.copy(minWidth = w, maxWidth = w))
+                            // and shrinks to the height of that circle, so the two sit level
+                            val h = (miniFullPx + (barPx - miniFullPx) * collapse.value).roundToInt()
+                            val placeable = measurable.measure(
+                                c.copy(minWidth = w, maxWidth = w, minHeight = 0, maxHeight = h.coerceAtLeast(1))
+                            )
                             layout(c.maxWidth, placeable.height) { placeable.place(0, 0) }
                         }
                         // ...and glides down into the row the tab pill just left
@@ -390,90 +371,67 @@ fun LiquidGlassDock(
                     miniPlayer { collapse.value }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(RowGap),
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(BarHeight)
+                    // the pill narrows towards the right and becomes the round search button
+                    .layout { measurable, c ->
+                        val p = collapse.value
+                        val w = (pillFullPx + (barPx - pillFullPx) * p).roundToInt().coerceAtLeast(1)
+                        val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, c.maxHeight.coerceAtLeast(1)))
+                        // centred at rest, at the right edge when collapsed
+                        val restX = (c.maxWidth - pillFullPx) / 2f
+                        val x = (restX + (c.maxWidth - barPx - restX) * p).roundToInt()
+                        layout(c.maxWidth, placeable.height) { placeable.place(x, 0) }
+                    }
+                    .translucentLiquidGlass(hazeState, pillShape),
+                contentAlignment = Alignment.Center
             ) {
+                // the tab row keeps its full width while the glass narrows (it is clipped and faded, never squashed)
                 Box(
                     Modifier
-                        .weight(1f)
-                        .height(BarHeight)
-                        // the pill narrows towards the circle and slides under it; it keeps its true rounded shape
+                        .fillMaxHeight()
+                        .fillMaxWidth()
                         .layout { measurable, c ->
-                            val p = collapse.value
-                            val w = (pillFullPx + (barPx - pillFullPx) * p).roundToInt().coerceAtLeast(1)
-                            val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, c.maxHeight.coerceAtLeast(1)))
-                            val x = ((pillFullPx + gapPx) * p).roundToInt()
-                            layout(c.maxWidth, placeable.height) { placeable.place(x, 0) }
+                            val placeable = measurable.measure(
+                                androidx.compose.ui.unit.Constraints.fixed(pillFullPx, c.maxHeight)
+                            )
+                            layout(c.maxWidth, c.maxHeight) {
+                                placeable.place((c.maxWidth - pillFullPx) / 2, 0)
+                            }
                         }
-                        .graphicsLayer { alpha = (1f - collapse.value * 1.15f).coerceIn(0f, 1f) }
-                        .translucentLiquidGlass(hazeState, pillShape)
+                        .graphicsLayer { alpha = (1f - collapse.value * 2.2f).coerceIn(0f, 1f) }
                 ) {
-                    // the tab row keeps its full width while the glass narrows (it is clipped and faded, never squashed)
+                    GlassTabRow(
+                        items = items,
+                        selectedIndex = selectedIndex,
+                        hazeState = hazeState,
+                        onSelect = onSelect
+                    )
+                }
+                Icon(
+                    imageVector = if (selectedIndex == searchIndex) searchItem.selectedIcon else searchItem.icon,
+                    contentDescription = null,
+                    tint = navInk().copy(alpha = 0.94f),
+                    modifier = Modifier.size(28.dp).graphicsLayer { alpha = (collapse.value * 2f - 1f).coerceIn(0f, 1f) }
+                )
+                // collapsed: the whole circle opens Search and the hidden tabs underneath take no taps
+                if (!isNavBarVisible) {
                     Box(
                         Modifier
-                            .fillMaxHeight()
-                            .layout { measurable, c ->
-                                val placeable = measurable.measure(
-                                    androidx.compose.ui.unit.Constraints.fixed(pillFullPx, c.maxHeight)
-                                )
-                                layout(c.maxWidth, c.maxHeight) {
-                                    placeable.place((c.maxWidth - pillFullPx) / 2, 0)
-                                }
-                            }
-                            .graphicsLayer { alpha = (1f - collapse.value * 2.2f).coerceIn(0f, 1f) }
-                    ) {
-                        GlassTabRow(
-                            items = pillItems,
-                            selectedIndex = selectedIndex,
-                            hazeState = hazeState,
-                            onSelect = onSelect
-                        )
-                    }
+                            .fillMaxSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClickLabel = searchItem.label,
+                                role = Role.Button,
+                                onClick = { onSelect(searchIndex) }
+                            )
+                    )
                 }
-                SearchCircle(
-                    item = circleItem,
-                    selected = selectedIndex == circleIndex,
-                    hazeState = hazeState,
-                    onClick = { onSelect(circleIndex) }
-                )
             }
         }
-    }
-}
-
-@Composable
-private fun SearchCircle(
-    item: GlassNavItem,
-    selected: Boolean,
-    hazeState: HazeState,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(BarHeight)
-            .translucentLiquidGlass(hazeState, CircleShape)
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
-            .testTag(item.testTag)
-            .semantics(mergeDescendants = true) {
-                role = Role.Tab
-                this.selected = selected
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        // same colour whether selected or not: the button never tints
-        Icon(
-            imageVector = if (selected) item.selectedIcon else item.icon,
-            contentDescription = item.label,
-            tint = navInk().copy(alpha = 0.94f),
-            modifier = Modifier.size(28.dp)
-        )
     }
 }
 
@@ -488,7 +446,8 @@ private fun GlassTabRow(
     selectedIndex: Int,
     hazeState: HazeState,
     onSelect: (Int) -> Unit
-) {
+) {    val lightNav = MaterialTheme.colorScheme.background.luminance() > 0.5f
+
     val count = items.size
     val density = LocalDensity.current
     val view = LocalView.current
@@ -618,12 +577,13 @@ private fun GlassTabRow(
                 .clip(CircleShape)
                 .then(
                     when {
-                        solidNav -> Modifier.background(Color(0xFF2B2E36))
+                        solidNav -> Modifier.background(if (lightNav) Color(0xFFE2E4EC) else Color(0xFF2B2E36))
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
                             Modifier.hazeGlass(input = HazeInput.Sources(state = hazeState), style = SliderLensGlassStyle)
                         else -> Modifier.background(Color.White.copy(alpha = 0.12f))
                     }
                 )
+                .then(if (lightNav && !solidNav) Modifier.background(Color.White.copy(alpha = 0.72f)) else Modifier)
                 .then(
                     if (solidNav) Modifier
                     else Modifier
@@ -716,18 +676,19 @@ private fun NavTab(
             text = item.label,
             color = selectedColor,
             style = MaterialTheme.typography.labelLarge.opticallyCentred(20f),
+            fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false,
             modifier = Modifier
                 .layout { measurable, c ->
-                    val p = proximity()
                     val placeable = measurable.measure(c.copy(minWidth = 0, maxWidth = androidx.compose.ui.unit.Constraints.Infinity))
-                    val w = (placeable.width * p).roundToInt()
-                    layout(w, placeable.height) { placeable.place(0, 0) }
+                    // read in layout, so the name grows with the bubble without recomposing
+                    val width = (placeable.width * proximity()).roundToInt()
+                    layout(width, placeable.height) { placeable.place(0, 0) }
                 }
+                .graphicsLayer { alpha = proximity(); clip = true }
                 .padding(start = 6.dp)
-                .graphicsLayer { alpha = ((proximity() - 0.35f) / 0.65f).coerceIn(0f, 1f) }
         )
     }
 }
@@ -886,6 +847,7 @@ private fun M3TabRow(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
+                        modifier = Modifier.animateContentSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -895,7 +857,7 @@ private fun M3TabRow(
                             tint = contentColor,
                             modifier = Modifier.size(22.dp)
                         )
-                        Text(
+                        if (isSelected) Text(
                             text = item.label,
                             color = contentColor,
                             style = MaterialTheme.typography.labelSmall.opticallyCentred(12f),

@@ -1,5 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -28,7 +35,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -38,12 +44,29 @@ import kotlin.math.abs
  * so every press, entrance and stagger feels like the same app.
  */
 object MxMotion {
-    const val STAGGER_MS = 70L
-    const val ENTER_MS = 480
+    // ---- the three durations everything else is built from -------------------------------------------------------
+    /** Small interactions: a toggle, a chip, a like, a confirmation (120 to 180 ms). */
+    const val SMALL_MS = 150
+
+    /** Screen and pane transitions: queue, lyrics, sheets, mode changes (220 to 320 ms). */
+    const val SCREEN_MS = 280
+
+    /** Artwork changes: a new cover, a backdrop (300 to 450 ms). Slower than the rest because it is the largest thing moving. */
+    const val ARTWORK_MS = 380
+
+    const val STAGGER_MS = 50L
+    const val ENTER_MS = 300
     const val PRESS_MS = 90
 
-    /** Bouncy press feedback (buttons, cards). */
-    fun <T> press() = spring<T>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
+    fun <T> small() = tween<T>(durationMillis = SMALL_MS, easing = FastOutSlowInEasing)
+    fun <T> screen() = tween<T>(durationMillis = SCREEN_MS, easing = FastOutSlowInEasing)
+    fun <T> artwork() = tween<T>(durationMillis = ARTWORK_MS, easing = FastOutSlowInEasing)
+
+    /** A spring that settles without wobble, for things that follow a finger or change size. */
+    fun <T> settle() = spring<T>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+
+    /** Press feedback (buttons, cards): a hint of life, no visible bounce. */
+    fun <T> press() = spring<T>(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)
 
     /** Short linear press feedback for big, fast-scrolling lists. */
     fun <T> pressLight() = tween<T>(durationMillis = PRESS_MS)
@@ -185,7 +208,6 @@ class NavBarScrollState(
      */
     var glassFrozen by mutableStateOf(false)
         private set
-    private var thawJob: Job? = null
 
     // v70: kept for API compatibility, intentionally a no-op. Freezing the glass during flings caused the
     // translucent -> hazy pop on the dock / mini player, so [glassFrozen] now stays false.
@@ -247,4 +269,36 @@ fun rememberIsResumed(): Boolean {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     return resumed
+}
+
+/**
+ * Scrolling for a single line that does not fit: waits, glides slowly and fades out at the right edge instead of being
+ * cut. A line that fits is untouched. With system animations off the text keeps its own "..." ellipsis.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+fun Modifier.mxMarquee(): Modifier = composed {
+    if (!rememberMotionAllowed()) return@composed this
+    var overflows by remember { mutableStateOf(false) }
+    this
+        .graphicsLayer {
+            compositingStrategy = if (overflows) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+        }
+        .drawWithContent {
+            drawContent()
+            if (overflows) {
+                val fade = 16.dp.toPx().coerceAtMost(size.width / 4f)
+                drawRect(
+                    Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), size.width - fade, size.width),
+                    topLeft = Offset(size.width - fade, 0f),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+        }
+        .layout { measurable, constraints ->
+            overflows = constraints.hasBoundedWidth &&
+                measurable.maxIntrinsicWidth(constraints.maxHeight) > constraints.maxWidth
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+        }
+        .basicMarquee(initialDelayMillis = 2_000, velocity = 30.dp)
 }

@@ -32,8 +32,18 @@ data class UserSettings(
     val playerLayoutPreset: String = "Full-Bleed Art", // "Full-Bleed Art", "Classic Album Card", "Kinetic Lyrics Focus"
     val miniPlayerSwipeSkip: Boolean = true,
     val miniPlayerCoverOpensLyrics: Boolean = false,
+    /** Basic / Advanced: off hides expert screens (Experimental features, AutoEq, custom EQ, diagnostics). Nothing saved is changed. */
+    val showAdvancedSettings: Boolean = false,
+    /** True once the app has asked this listener for their name (or they skipped), so it never asks twice. */
+    val hasAskedForName: Boolean = false,
+    /** The output the listener chose to play through (see OutputSelection.keyOf); blank = automatic, the system decides. */
+    val preferredOutputKey: String = "",
 
     // Audio & Playback
+    /** Dolby Atmos: ask the Atmos addon for a genuine Atmos version of each track (see data/atmos). Off by default. */
+    val atmosEnabled: Boolean = false,
+    /** Base URL of the Atmos addon service, e.g. https://host/path. Blank = the feature stays inactive. */
+    val atmosAddonUrl: String = "",
     val streamingQuality: String = "CD Lossless 16-bit/44.1kHz",
     val autoStreamingQuality: Boolean = true,
     val wifiQuality: String = "Max 24-bit/192kHz",
@@ -47,10 +57,11 @@ data class UserSettings(
     /** Direct USB: send full-scale audio and leave volume to the DAC instead of following the system volume. */
     val usbDirectFixedVolume: Boolean = false,
     /**
-     * Sound engine (native DSP): preamp in dB (-12..+12), applied before the output. New installs start at +12 dB;
-     * a value the user has saved is never changed (the default only applies while nothing is stored).
+     * Sound engine (native DSP): preamp in dB (-12..+12), applied before the output. New installs start at 0 dB so the
+     * headroom warning does not show with the equalizer off; a value the user has saved is never changed (the default
+     * only applies while nothing is stored).
      */
-    val soundPreampDb: Float = 12f,
+    val soundPreampDb: Float = 0f,
     /** Pure Direct: bypass EQ, preamp, normalisation and software volume. */
     val soundPureDirect: Boolean = false,
     /** Original Quality: temporary non-destructive bypass of processing without altering saved profiles or preferences. */
@@ -99,6 +110,12 @@ data class UserSettings(
     /** Minutes until playback stops; 0 = off; [SLEEP_TIMER_END_OF_TRACK] (-1) = stop when the current song ends. */
     val sleepTimerMinutes: Int = 0,
     val autoRetryOnNetwork: Boolean = true,
+    /** How much is loaded ahead on a metered (mobile data) network: "Always", "Smaller lookahead" or "Wi-Fi only". */
+    val prefetchOnMobileData: String = "Smaller lookahead",
+    /** Offline-first: play only on-device, downloaded and fully cached songs and never use the network. */
+    val offlineMode: Boolean = false,
+    /** Settings > Library: start new downloads only on an unmetered (Wi-Fi) network. */
+    val downloadWifiOnly: Boolean = false,
 
     // Playback Behavior & Queue
     val crossfadeSeconds: Int = 0,
@@ -120,6 +137,8 @@ data class UserSettings(
     val lyricsTranslationEnabled: Boolean = false,
     val lyricsAnimationStyle: String = "Apple Fluid",
     val lyricsFlowColorMode: String = "White", // "White", "Song Color", or preset color name
+    /** Launcher icon: "Mixtape", "Static", "Mercury", "Prism" or "Nitrous" (see ui/settings/AppLogos.kt). */
+    val appLogo: String = "Mixtape",
     val lyricsTextStyle: String = "SF Pro Bold", // "SF Pro Bold", "Clean Minimal", "Editorial Serif"
     val lyricsBackdropStyle: String = "Fluid", // "Fluid", "Cover", "Colour", "AMOLED"
     val animatedFluidLyricsArtwork: Boolean = true,
@@ -155,10 +174,22 @@ data class UserSettings(
     val artworkResolution: String = "Original (2048px)",
     /** Edge-to-edge cover that fills the Now Playing screen. */
     val fullScreenArtwork: Boolean = true,
+    /** Classic artwork only: a true black (AMOLED) Now Playing background. */
+    val classicAmoledBackground: Boolean = false,
     /** Slow drift / zoom / shimmer on the cover while a song plays. */
     val animatedArtwork: Boolean = false,
     /** Looping video artwork (Apple Music / Tidal / Spotify Canvas) behind the Now Playing screen. */
     val motionArtwork: Boolean = true,
+    /** Album screen: Apple Music layout (square edge-to-edge cover melting into the cover colour). Off = the classic hero. */
+    val albumAppleLayout: Boolean = true,
+    /** Album screen colour source: "Artwork", "Vivid", "Dark" or "Black" (see AlbumColorModes). */
+    val albumColorMode: String = "Artwork",
+    /** Album screen: how strongly the colour fills the page (0.2..1). */
+    val albumColorStrength: Float = 0.85f,
+    /** Album screen: how much of the cover's lower part melts into the colour (0.2..0.8). */
+    val albumArtFade: Float = 0.45f,
+    /** Album screen track rows: "Numbers" or "Covers". */
+    val albumTrackStyle: String = "Numbers",
     /** Gradient blur to seamlessly blend canvas bottom into ambient background gradients. */
     val gradientBlurCanvas: Boolean = true,
     /** Stream motion artwork loops from Apple Music, Tidal, and community. */

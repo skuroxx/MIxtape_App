@@ -46,8 +46,13 @@ class PreferencesRepository(private val context: Context) {
     private val playerLayoutPresetKey = stringPreferencesKey("player_layout_preset")
     private val miniPlayerSwipeSkipKey = booleanPreferencesKey("mini_player_swipe_skip")
     private val miniPlayerCoverOpensLyricsKey = booleanPreferencesKey("mini_player_cover_opens_lyrics")
+    private val showAdvancedSettingsKey = booleanPreferencesKey("show_advanced_settings")
+    private val hasAskedForNameKey = booleanPreferencesKey("has_asked_for_name")
+    private val preferredOutputKeyKey = stringPreferencesKey("preferred_output_key")
 
     // Audio & Playback
+    private val atmosEnabledKey = booleanPreferencesKey("atmos_enabled")
+    private val atmosAddonUrlKey = stringPreferencesKey("atmos_addon_url")
     private val streamingQualityKey = stringPreferencesKey("streaming_quality_str")
     private val autoStreamingKey = booleanPreferencesKey("auto_streaming_quality")
     private val wifiQualityKey = stringPreferencesKey("wifi_quality")
@@ -85,6 +90,9 @@ class PreferencesRepository(private val context: Context) {
     private val skipIntrosOutrosKey = booleanPreferencesKey("skip_intros_outros")
     private val sleepTimerKey = intPreferencesKey("sleep_timer_minutes")
     private val autoRetryOnNetworkKey = booleanPreferencesKey("auto_retry_on_network")
+    private val prefetchOnMobileDataKey = stringPreferencesKey("prefetch_on_mobile_data")
+    private val offlineModeKey = booleanPreferencesKey("offline_mode")
+    private val downloadWifiOnlyKey = booleanPreferencesKey("download_wifi_only")
 
     // Playback Behavior & Queue
     private val crossfadeKey = intPreferencesKey("crossfade_seconds")
@@ -104,6 +112,7 @@ class PreferencesRepository(private val context: Context) {
     private val lyricsTranslationKey = booleanPreferencesKey("lyrics_translation_enabled")
     private val lyricsStyleKey = stringPreferencesKey("lyrics_animation_style")
     private val lyricsFlowColorModeKey = stringPreferencesKey("lyrics_flow_color_mode")
+    private val appLogoKey = stringPreferencesKey("app_logo")
     private val lyricsTextStyleKey = stringPreferencesKey("lyrics_text_style")
     private val lyricsBackdropStyleKey = stringPreferencesKey("lyrics_backdrop_style")
     private val animatedFluidLyricsArtworkKey = booleanPreferencesKey("animated_fluid_lyrics_artwork")
@@ -144,6 +153,12 @@ class PreferencesRepository(private val context: Context) {
     private val fullScreenArtworkKey = booleanPreferencesKey("full_screen_artwork")
     private val animatedArtworkKey = booleanPreferencesKey("animated_artwork")
     private val motionArtworkKey = booleanPreferencesKey("motion_artwork")
+    private val albumAppleLayoutKey = booleanPreferencesKey("album_apple_layout")
+    private val albumColorModeKey = stringPreferencesKey("album_color_mode")
+    private val albumColorStrengthKey = floatPreferencesKey("album_color_strength")
+    private val albumArtFadeKey = floatPreferencesKey("album_art_fade")
+    private val albumTrackStyleKey = stringPreferencesKey("album_track_style")
+    private val classicAmoledKey = booleanPreferencesKey("classic_amoled_background")
     private val gradientBlurCanvasKey = booleanPreferencesKey("gradient_blur_canvas")
     private val streamMotionArtworkKey = booleanPreferencesKey("stream_motion_artwork")
     private val customCanvasVideoUriKey = stringPreferencesKey("custom_canvas_video_uri")
@@ -197,7 +212,12 @@ class PreferencesRepository(private val context: Context) {
         playerLayoutPreset = this[playerLayoutPresetKey] ?: defaults.playerLayoutPreset,
         miniPlayerSwipeSkip = this[miniPlayerSwipeSkipKey] ?: defaults.miniPlayerSwipeSkip,
         miniPlayerCoverOpensLyrics = this[miniPlayerCoverOpensLyricsKey] ?: defaults.miniPlayerCoverOpensLyrics,
+        showAdvancedSettings = this[showAdvancedSettingsKey] ?: defaults.showAdvancedSettings,
+        hasAskedForName = this[hasAskedForNameKey] ?: defaults.hasAskedForName,
+        preferredOutputKey = this[preferredOutputKeyKey] ?: defaults.preferredOutputKey,
 
+        atmosEnabled = this[atmosEnabledKey] ?: defaults.atmosEnabled,
+        atmosAddonUrl = this[atmosAddonUrlKey] ?: defaults.atmosAddonUrl,
         streamingQuality = this[streamingQualityKey] ?: defaults.streamingQuality,
         autoStreamingQuality = this[autoStreamingKey] ?: defaults.autoStreamingQuality,
         wifiQuality = this[wifiQualityKey] ?: defaults.wifiQuality,
@@ -235,6 +255,9 @@ class PreferencesRepository(private val context: Context) {
         skipIntrosOutros = this[skipIntrosOutrosKey] ?: defaults.skipIntrosOutros,
         sleepTimerMinutes = this[sleepTimerKey] ?: defaults.sleepTimerMinutes,
         autoRetryOnNetwork = this[autoRetryOnNetworkKey] ?: defaults.autoRetryOnNetwork,
+        prefetchOnMobileData = this[prefetchOnMobileDataKey] ?: defaults.prefetchOnMobileData,
+        offlineMode = this[offlineModeKey] ?: defaults.offlineMode,
+        downloadWifiOnly = this[downloadWifiOnlyKey] ?: defaults.downloadWifiOnly,
 
         crossfadeSeconds = this[crossfadeKey] ?: defaults.crossfadeSeconds,
         crossfadeCurve = this[crossfadeCurveKey] ?: defaults.crossfadeCurve,
@@ -252,6 +275,7 @@ class PreferencesRepository(private val context: Context) {
         lyricsTranslationEnabled = this[lyricsTranslationKey] ?: defaults.lyricsTranslationEnabled,
         lyricsAnimationStyle = this[lyricsStyleKey] ?: defaults.lyricsAnimationStyle,
         lyricsFlowColorMode = this[lyricsFlowColorModeKey] ?: defaults.lyricsFlowColorMode,
+        appLogo = this[appLogoKey] ?: defaults.appLogo,
         lyricsTextStyle = this[lyricsTextStyleKey] ?: defaults.lyricsTextStyle,
         lyricsBackdropStyle = this[lyricsBackdropStyleKey] ?: defaults.lyricsBackdropStyle,
         animatedFluidLyricsArtwork = this[animatedFluidLyricsArtworkKey] ?: defaults.animatedFluidLyricsArtwork,
@@ -291,6 +315,12 @@ class PreferencesRepository(private val context: Context) {
         fullScreenArtwork = this[fullScreenArtworkKey] ?: defaults.fullScreenArtwork,
         animatedArtwork = this[animatedArtworkKey] ?: defaults.animatedArtwork,
         motionArtwork = this[motionArtworkKey] ?: defaults.motionArtwork,
+        albumAppleLayout = this[albumAppleLayoutKey] ?: defaults.albumAppleLayout,
+        albumColorMode = this[albumColorModeKey] ?: defaults.albumColorMode,
+        albumColorStrength = (this[albumColorStrengthKey] ?: defaults.albumColorStrength).coerceIn(0.2f, 1f),
+        albumArtFade = (this[albumArtFadeKey] ?: defaults.albumArtFade).coerceIn(0.2f, 0.8f),
+        albumTrackStyle = this[albumTrackStyleKey] ?: defaults.albumTrackStyle,
+        classicAmoledBackground = this[classicAmoledKey] ?: defaults.classicAmoledBackground,
         gradientBlurCanvas = this[gradientBlurCanvasKey] ?: defaults.gradientBlurCanvas,
         streamMotionArtwork = this[streamMotionArtworkKey] ?: defaults.streamMotionArtwork,
         customCanvasVideoUri = this[customCanvasVideoUriKey] ?: defaults.customCanvasVideoUri,
@@ -327,7 +357,12 @@ class PreferencesRepository(private val context: Context) {
             prefs[playerLayoutPresetKey] = updated.playerLayoutPreset
             prefs[miniPlayerSwipeSkipKey] = updated.miniPlayerSwipeSkip
             prefs[miniPlayerCoverOpensLyricsKey] = updated.miniPlayerCoverOpensLyrics
+            prefs[showAdvancedSettingsKey] = updated.showAdvancedSettings
+            prefs[hasAskedForNameKey] = updated.hasAskedForName
+            prefs[preferredOutputKeyKey] = updated.preferredOutputKey
 
+            prefs[atmosEnabledKey] = updated.atmosEnabled
+            prefs[atmosAddonUrlKey] = updated.atmosAddonUrl.trim()
             prefs[streamingQualityKey] = updated.streamingQuality
             prefs[autoStreamingKey] = updated.autoStreamingQuality
             prefs[wifiQualityKey] = updated.wifiQuality
@@ -365,6 +400,9 @@ class PreferencesRepository(private val context: Context) {
             prefs[skipIntrosOutrosKey] = updated.skipIntrosOutros
             prefs[sleepTimerKey] = updated.sleepTimerMinutes
             prefs[autoRetryOnNetworkKey] = updated.autoRetryOnNetwork
+            prefs[prefetchOnMobileDataKey] = updated.prefetchOnMobileData
+            prefs[offlineModeKey] = updated.offlineMode
+            prefs[downloadWifiOnlyKey] = updated.downloadWifiOnly
 
             prefs[crossfadeKey] = updated.crossfadeSeconds
             prefs[crossfadeCurveKey] = updated.crossfadeCurve
@@ -382,6 +420,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[lyricsTranslationKey] = updated.lyricsTranslationEnabled
             prefs[lyricsStyleKey] = updated.lyricsAnimationStyle
             prefs[lyricsFlowColorModeKey] = updated.lyricsFlowColorMode
+            prefs[appLogoKey] = updated.appLogo
             prefs[lyricsTextStyleKey] = updated.lyricsTextStyle
             prefs[lyricsBackdropStyleKey] = updated.lyricsBackdropStyle
             prefs[animatedFluidLyricsArtworkKey] = updated.animatedFluidLyricsArtwork
@@ -419,6 +458,12 @@ class PreferencesRepository(private val context: Context) {
             prefs[fullScreenArtworkKey] = updated.fullScreenArtwork
             prefs[animatedArtworkKey] = updated.animatedArtwork
             prefs[motionArtworkKey] = updated.motionArtwork
+            prefs[albumAppleLayoutKey] = updated.albumAppleLayout
+            prefs[albumColorModeKey] = updated.albumColorMode
+            prefs[albumColorStrengthKey] = updated.albumColorStrength.coerceIn(0.2f, 1f)
+            prefs[albumArtFadeKey] = updated.albumArtFade.coerceIn(0.2f, 0.8f)
+            prefs[albumTrackStyleKey] = updated.albumTrackStyle
+            prefs[classicAmoledKey] = updated.classicAmoledBackground
             prefs[gradientBlurCanvasKey] = updated.gradientBlurCanvas
             prefs[streamMotionArtworkKey] = updated.streamMotionArtwork
             prefs[customCanvasVideoUriKey] = updated.customCanvasVideoUri

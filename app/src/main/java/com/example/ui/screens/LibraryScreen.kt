@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -24,17 +32,16 @@ import com.example.ui.components.rubberBandOffset
 import com.example.ui.theme.MixtapeAuraViolet
 import com.example.ui.theme.Mx
 import com.example.ui.theme.MxShape
+import com.example.ui.theme.MxType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import com.example.ui.components.GlassWeight
 import com.example.ui.components.HeaderIconButton
 import com.example.ui.components.glassCard
-import com.example.ui.components.glassControl
-import com.example.ui.components.songGlow
 import com.example.ui.components.LargeScreenHeader
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
@@ -60,26 +67,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -88,16 +81,11 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -114,20 +102,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.data.local.CachedTrackEntity
 import com.example.data.model.PlaybackState
 import com.example.data.model.TrackItem
@@ -160,7 +142,12 @@ fun LibraryScreen(
     isNetworkOffline: Boolean = false,
     openOfflineCategory: Boolean = false,
     onConsumedOpenOffline: () -> Unit = {},
+    openLikedCategory: Boolean = false,
+    onConsumedOpenLiked: () -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
+    artistPhoto: suspend (String) -> String? = { null },
+    onNewPlaylist: () -> Unit = {},
+    smartPlaylists: List<SavedPlaylist> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     // 0 Playlists, 1 Liked, 2 Recent, 3 Albums, 4 Artists, 5 Downloaded
@@ -171,10 +158,25 @@ fun LibraryScreen(
             onConsumedOpenOffline()
         }
     }
+    androidx.compose.runtime.LaunchedEffect(openLikedCategory) {
+        if (openLikedCategory) {
+            selectedCategory = 1
+            onConsumedOpenLiked()
+        }
+    }
     var showImportDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var importInputUrl by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
     var selectedAlbumName by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var albumSheetTrack by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<TrackItem?>(null) }
+    // Sort / filter / layout choices. They are per visit to a collection: changing collection starts from the defaults.
+    var sortKey by rememberSaveable { mutableIntStateOf(LibraryOrdering.DEFAULT) }
+    var downloadedOnly by rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    var gridView by rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(selectedCategory) {
+        sortKey = LibraryOrdering.DEFAULT
+        downloadedOnly = false
+    }
+    val downloadedIds = remember(downloadedTracks) { downloadedTracks.map { it.videoId }.toSet() }
 
     val recentTracks = remember(recentlyPlayed) { recentlyPlayed.map { it.toTrackItem() } }
     val allTracks = remember(likedTracks, recentlyPlayed) {
@@ -185,10 +187,18 @@ fun LibraryScreen(
 
     // Tracks shown by a category. Taking the category as a parameter (not reading `selectedCategory`) lets the outgoing
     // page of the swipe transition keep showing ITS OWN songs while it fades out.
+    // Sorted and filtered once per change of the list or of the choice, not on every recomposition.
+    val likedPrepared = remember(likedTracks, downloadedIds, downloadedOnly, sortKey) {
+        LibraryOrdering.sortTracks(LibraryOrdering.downloadedOnly(likedTracks, downloadedIds, downloadedOnly), sortKey)
+    }
+    val recentPrepared = remember(recentTracks, downloadedIds, downloadedOnly, sortKey) {
+        LibraryOrdering.sortTracks(LibraryOrdering.downloadedOnly(recentTracks, downloadedIds, downloadedOnly), sortKey)
+    }
+    val downloadsPrepared = remember(downloadedTracks, sortKey) { LibraryOrdering.sortTracks(downloadedTracks, sortKey) }
     fun tracksFor(category: Int): List<TrackItem> = when (category) {
-        1 -> likedTracks
-        2 -> recentTracks
-        5 -> downloadedTracks
+        1 -> likedPrepared
+        2 -> recentPrepared
+        5 -> downloadsPrepared
         else -> emptyList()
     }
     val accent = MaterialTheme.colorScheme.primary
@@ -208,14 +218,14 @@ fun LibraryScreen(
     }
 
     // One header for every category: it scrolls away together with the content (a single smooth scroll).
-    val header: @Composable (Int) -> Unit = { category ->
-        val current = collections[category]
-        val activeTracks = tracksFor(category)
+    // The title and the chips are drawn once, above the pages: switching collection must not look like a new screen.
+    val topBar: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxWidth()) {
             LargeScreenHeader(
                 title = "Library",
                 subtitle = "${likedTracks.size} liked, ${savedPlaylists.size} playlists, ${downloadedTracks.size} offline",
                 enableAuraGlow = false,
+                glassPanel = false,
                 actions = {
                     if (onOpenStats != null) {
                         HeaderIconButton(
@@ -224,11 +234,24 @@ fun LibraryScreen(
                             onClick = onOpenStats
                         )
                     }
-                    HeaderIconButton(
-                        icon = Icons.Filled.Add,
-                        contentDescription = "Import playlist",
-                        onClick = { showImportDialog = true }
-                    )
+                    var addMenuOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                    Box {
+                        HeaderIconButton(
+                            icon = Icons.Filled.Add,
+                            contentDescription = "Add playlist",
+                            onClick = { addMenuOpen = true }
+                        )
+                        androidx.compose.material3.DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("New playlist") },
+                                onClick = { addMenuOpen = false; onNewPlaylist() }
+                            )
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Import playlist") },
+                                onClick = { addMenuOpen = false; showImportDialog = true }
+                            )
+                        }
+                    }
                     com.example.ui.components.UserInitialButton(
                         name = userName,
                         onClick = onOpenSettings,
@@ -257,23 +280,43 @@ fun LibraryScreen(
 
             // Compact filter chips (icon, name, count). The old 124 x 88 dp cards were wider than a third of the screen, so
             // the third one was always cut off at the edge and the row looked broken.
+            val chipBounds = remember { androidx.compose.runtime.mutableStateMapOf<Any, Pair<Float, Float>>() }
+            val pill = chipBounds[selectedCategory]
+            val pillX by androidx.compose.animation.core.animateFloatAsState(pill?.first ?: 0f, label = "pill_x")
+            val pillW by androidx.compose.animation.core.animateFloatAsState(pill?.second ?: 0f, label = "pill_w")
+            val pillColor = Mx.ink
             androidx.compose.foundation.layout.Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 12.dp)
                     .horizontalScroll(chipScroll)
-                    .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 16.dp)
+                    .drawBehind {
+                        val h = 36.dp.toPx()
+                        drawRoundRect(pillColor, Offset(pillX, (size.height - h) / 2f), Size(pillW, h), CornerRadius(h / 2f))
+                    },
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 collections.forEach { c ->
                     CollectionChip(
                         collection = c,
                         selected = c.id == selectedCategory,
-                        onClick = { selectedCategory = c.id }
+                        onClick = { selectedCategory = c.id },
+                        modifier = Modifier.onGloballyPositioned {
+                            chipBounds[c.id] = it.positionInParent().x to it.size.width.toFloat()
+                        }
                     )
                 }
             }
+        }
+    }
+
+    // Count, play buttons and sorting belong to one collection, so they move with its page.
+    val header: @Composable (Int) -> Unit = { category ->
+        val current = collections[category]
+        val activeTracks = tracksFor(category)
+        Column(modifier = Modifier.fillMaxWidth()) {
 
             Row(
                 modifier = Modifier
@@ -316,18 +359,63 @@ fun LibraryScreen(
                     )
                 }
             }
+
+            // Sort, "downloaded only" and grid / list: the controls that decide what the list below shows.
+            val sortOptions = LibraryOrdering.optionsFor(category)
+            var sortMenuOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+            androidx.compose.foundation.layout.Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 12.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // The same compact dropdown as Settings, opening right under the chip
+                com.example.ui.settings.PremiumDropdown(
+                    expanded = sortMenuOpen,
+                    onDismissRequest = { sortMenuOpen = false },
+                    options = sortOptions.map { it.first },
+                    selected = sortKey,
+                    optionLabel = { LibraryOrdering.label(category, it) },
+                    onSelect = { sortKey = it },
+                    alignEnd = false
+                ) {
+                    androidx.compose.material3.AssistChip(
+                        onClick = { if (!sortMenuOpen) sortMenuOpen = true },
+                        label = { Text(LibraryOrdering.label(category, sortKey)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort", modifier = Modifier.size(18.dp)) }
+                    )
+                }
+                if (category == 1 || category == 2) {
+                    androidx.compose.material3.FilterChip(
+                        selected = downloadedOnly,
+                        onClick = { downloadedOnly = !downloadedOnly },
+                        label = { Text("Downloaded only") }
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (category == 1 || category == 2 || category == 5) {
+                    IconButton(onClick = { gridView = !gridView }) {
+                        Icon(
+                            imageVector = if (gridView) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
+                            contentDescription = if (gridView) "List view" else "Grid view"
+                        )
+                    }
+                }
+            }
         }
     }
 
     val latestCategory by androidx.compose.runtime.rememberUpdatedState(selectedCategory)
     val swipeThresholdPx = with(androidx.compose.ui.platform.LocalDensity.current) { 72.dp.toPx() }
 
+    // AMOLED: pure black in the dark themes, with no wash of the playing song's colour (light theme keeps its own background)
+    val themeBackground = MaterialTheme.colorScheme.background
+    val libraryBackground = if ((themeBackground.red + themeBackground.green + themeBackground.blue) / 3f < 0.5f) Color.Black else themeBackground
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            // the wash the glass panels sit on (drawn once, no blur): follows the playing song's colour
-            .songGlow(MaterialTheme.colorScheme.primary, if (playbackState.currentTrack != null) 1f else 0.45f)
+            .background(libraryBackground)
             .testTag("library_screen")
             // Swipe sideways to move to the next / previous collection (the chips follow).
             .pointerInput(Unit) {
@@ -346,17 +434,13 @@ fun LibraryScreen(
                 )
             }
     ) {
+        Column(Modifier.fillMaxSize()) {
+        topBar()
         AnimatedContent(
             targetState = selectedCategory,
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = {
-                // Fade-through with a short directional slide: the old page leaves quickly, the new one settles in.
-                val dir = if (targetState > initialState) 1 else -1
-                (fadeIn(tween(260, delayMillis = 80, easing = LinearOutSlowInEasing)) +
-                    slideInHorizontally(tween(360, easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f))) { dir * (it / 9) }) togetherWith
-                    (fadeOut(tween(110, easing = FastOutLinearInEasing)) +
-                        slideOutHorizontally(tween(260, easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f))) { -dir * (it / 14) })
-            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            // a plain cross-fade in place
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
             label = "library_category"
         ) { category ->
         val pageTracks = tracksFor(category)
@@ -365,16 +449,32 @@ fun LibraryScreen(
             0 -> PlaylistsSection(
                 likedCount = likedTracks.size,
                 onOpenLiked = { selectedCategory = 1 },
-                playlists = savedPlaylists,
+                playlists = LibraryOrdering.sortPlaylists(savedPlaylists, sortKey, { it.title }, { it.createdAt }, { it.tracks.size }),
                 onOpenPlaylist = onOpenPlaylist,
                 onDeletePlaylist = onDeletePlaylist,
+                smartPlaylists = smartPlaylists,
                 bottomPadding = bottomContentPadding,
                 header = pageHeader
             )
-            1, 2 -> SongsSection(
+            1, 2 -> if (pageTracks.isEmpty() && downloadedOnly && (if (category == 1) likedTracks else recentTracks).isNotEmpty()) {
+                EmptyWithHeader(pageHeader, "No downloaded songs here", "None of these songs is downloaded yet. Turn off \u201cDownloaded only\u201d to see them all.")
+            } else if (gridView && pageTracks.isNotEmpty()) {
+                CatalogGridSection(
+                    items = remember(pageTracks) { pageTracks.map { LibraryTile(it.title, it.artist, it.thumbnailUrl, it.videoId) } },
+                    bottomPadding = bottomContentPadding,
+                    header = pageHeader,
+                    onTileClick = { tile ->
+                        val idx = pageTracks.indexOfFirst { it.videoId == tile.id }
+                        if (idx >= 0) onPlayQueue(pageTracks, idx, false)
+                    }
+                )
+            } else SongsSection(
                 songsSubTab = if (category == 2) 1 else 0,
-                likedTracks = likedTracks,
-                recentlyPlayed = recentlyPlayed,
+                likedTracks = if (category == 1) pageTracks else likedTracks,
+                recentlyPlayed = if (category == 2) {
+                    val byId = recentlyPlayed.associateBy { it.videoId }
+                    pageTracks.mapNotNull { byId[it.videoId] }
+                } else recentlyPlayed,
                 likedIds = likedIds,
                 playbackState = playbackState,
                 activeTracks = pageTracks,
@@ -389,7 +489,7 @@ fun LibraryScreen(
                 EmptyWithHeader(pageHeader, "No albums yet", "Albums from songs you like or play will show up here.")
             } else {
                 CatalogGridSection(
-                    items = albums,
+                    items = remember(albums, sortKey) { if (sortKey == LibraryOrdering.TITLE) albums.sortedBy { it.name.lowercase() } else albums },
                     bottomPadding = bottomContentPadding,
                     header = pageHeader,
                     onTileClick = { tile -> selectedAlbumName = tile.name }
@@ -399,8 +499,9 @@ fun LibraryScreen(
                 EmptyWithHeader(pageHeader, "No artists yet", "Artists from songs you like or play will show up here.")
             } else {
                 CatalogGridSection(
-                    items = artists,
+                    items = remember(artists, sortKey) { if (sortKey == LibraryOrdering.TITLE) artists.sortedBy { it.name.lowercase() } else artists },
                     isCircle = true,
+                    artistPhoto = artistPhoto,
                     bottomPadding = bottomContentPadding,
                     header = pageHeader,
                     onTileClick = { tile -> onOpenArtist(tile.name) }
@@ -411,6 +512,16 @@ fun LibraryScreen(
                     EmptyWithHeader(
                         pageHeader, "Nothing downloaded",
                         "Tap the download button in the player to save a song for offline listening."
+                    )
+                } else if (gridView) {
+                    CatalogGridSection(
+                        items = remember(pageTracks) { pageTracks.map { LibraryTile(it.title, it.artist, it.thumbnailUrl, it.videoId) } },
+                        bottomPadding = bottomContentPadding,
+                        header = pageHeader,
+                        onTileClick = { tile ->
+                            val idx = pageTracks.indexOfFirst { it.videoId == tile.id }
+                            if (idx >= 0) onPlayQueue(pageTracks, idx, false)
+                        }
                     )
                 } else {
                     val rubber = com.example.ui.components.rememberRubberBand()
@@ -423,7 +534,7 @@ fun LibraryScreen(
                     ) {
                         item(key = "lib_header", contentType = "lib_header") { pageHeader() }
                         itemsIndexed(
-                            items = downloadedTracks,
+                            items = pageTracks,
                             key = { idx, t -> "dl_${t.videoId}_$idx" },
                             contentType = { _, _ -> "track_row" }
                         ) { idx, track ->
@@ -431,7 +542,7 @@ fun LibraryScreen(
                                 track = track,
                                 isCurrentTrack = playbackState.currentTrack?.videoId == track.videoId,
                                 isPlaying = playbackState.isPlaying,
-                                onClick = { onPlayQueue(downloadedTracks, idx, false) },
+                                onClick = { onPlayQueue(pageTracks, idx, false) },
                                 onLongClick = { albumSheetTrack = track },
                                 onMoreClick = { albumSheetTrack = track },
                                 trailingBadge = "Offline"
@@ -440,6 +551,7 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
         }
         }
     }
@@ -524,7 +636,7 @@ fun LibraryScreen(
                     style = MaterialTheme.typography.titleLarge,
                     color = Mx.ink,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                 )
                 Spacer(Modifier.height(10.dp))
                 albumTracks.forEachIndexed { idx, track ->
@@ -571,62 +683,72 @@ private data class LibraryCollection(
 /** One filter chip: icon, name and count. Selected = filled with the brand colour, idle = a slab. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CollectionChip(collection: LibraryCollection, selected: Boolean, onClick: () -> Unit) {
+private fun CollectionChip(collection: LibraryCollection, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (pressed) 0.95f else 1f,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.65f, stiffness = 500f),
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = com.example.ui.components.MxMotion.press(),
         label = "collection_scale"
     )
-    val scheme = MaterialTheme.colorScheme
+    // One accent-free rule: the active filter is a solid light pill, the others are plain text on the canvas.
     val bg by androidx.compose.animation.animateColorAsState(
-        targetValue = if (selected) scheme.primary else Mx.slabHigh,
-        animationSpec = tween(220),
+        targetValue = Color.Transparent,
+        animationSpec = com.example.ui.components.MxMotion.small(),
         label = "collection_bg"
     )
-    val fg = if (selected) scheme.onPrimary else Mx.ink
-    val sub = if (selected) scheme.onPrimary.copy(alpha = 0.78f) else Mx.mist
+    val fg by androidx.compose.animation.animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.background else Mx.mist,
+        animationSpec = com.example.ui.components.MxMotion.small(),
+        label = "collection_fg"
+    )
     val requester = remember { BringIntoViewRequester() }
     // Selecting a chip (also by swiping the page) scrolls it into view.
     androidx.compose.runtime.LaunchedEffect(selected) {
         if (selected) requester.bringIntoView()
     }
-    androidx.compose.foundation.layout.Row(
-        modifier = Modifier
+    // 48 dp touch target around a 36 dp pill
+    Box(
+        modifier = modifier
             .bringIntoViewRequester(requester)
-            .height(42.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .then(
-                if (selected) Modifier.clip(MxShape.pill).background(bg)
-                else Modifier.glassControl(MxShape.pill)
+            .heightIn(min = 48.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = androidx.compose.ui.semantics.Role.Tab,
+                onClick = onClick
             )
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+            .semantics { this.selected = selected },
+        contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = collection.icon,
-            contentDescription = null,
-            tint = if (selected) scheme.onPrimary else Mx.accentText,
-            modifier = Modifier.size(18.dp)
-        )
-        Text(
-            text = collection.label,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-            color = fg,
-            maxLines = 1
-        )
-        Text(
-            text = "${collection.count}",
-            style = MaterialTheme.typography.labelMedium,
-            color = sub,
-            maxLines = 1
-        )
+        androidx.compose.foundation.layout.Row(
+            modifier = Modifier
+                .height(36.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(MxShape.pill)
+                .background(bg)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = collection.label,
+                style = MxType.secondary.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                color = fg,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+            if (collection.count > 0) {
+                Text(
+                    text = "${collection.count}",
+                    style = MxType.meta,
+                    color = fg.copy(alpha = 0.65f),
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
@@ -733,6 +855,7 @@ private fun PlaylistsSection(
     playlists: List<SavedPlaylist>,
     onOpenPlaylist: (SavedPlaylist) -> Unit,
     onDeletePlaylist: (SavedPlaylist) -> Unit,
+    smartPlaylists: List<SavedPlaylist>,
     bottomPadding: Dp,
     header: @Composable () -> Unit
 ) {
@@ -804,16 +927,27 @@ private fun PlaylistsSection(
                         if (playlist.source.isNotBlank()) " \u2022 ${playlist.source}" else "",
                     onClick = { onOpenPlaylist(playlist) },
                     onLongClick = { pendingDelete = playlist },
-                    cover = {
-                        ArtworkImage(
-                            url = playlist.thumbnailUrl,
-                            contentDescription = playlist.title,
-                            modifier = Modifier.fillMaxSize(),
-                            shape = RoundedCornerShape(0.dp),
-                            decodeSizePx = 200
-                        )
-                    }
+                    cover = { PlaylistCover(playlist) }
                 )
+            }
+            if (smartPlaylists.isNotEmpty()) {
+                item(key = "smart_title") {
+                    Text(
+                        "Smart playlists",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Mx.ink,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp)
+                    )
+                }
+                items(smartPlaylists.size, key = { smartPlaylists[it].id }) { i ->
+                    val smart = smartPlaylists[i]
+                    PlaylistRow(
+                        title = smart.title,
+                        subtitle = "${smart.tracks.size} songs \u2022 ${smart.description}",
+                        onClick = { onOpenPlaylist(smart) },
+                        cover = { PlaylistCover(smart) }
+                    )
+                }
             }
             if (playlists.isEmpty()) {
                 item(key = "playlists_hint") {
@@ -826,6 +960,39 @@ private fun PlaylistsSection(
                 }
             }
         }
+    }
+}
+
+/** A 2 x 2 mosaic of the playlist's own covers when it has four different ones, otherwise its single cover. */
+@Composable
+private fun PlaylistCover(playlist: SavedPlaylist) {
+    val covers = remember(playlist.id, playlist.tracks.size, playlist.thumbnailUrl) {
+        LibraryOrdering.mosaicCovers(playlist.thumbnailUrl, playlist.tracks.map { it.thumbnailUrl })
+    }
+    if (covers.size >= 4) {
+        Column(Modifier.fillMaxSize()) {
+            for (row in 0..1) {
+                androidx.compose.foundation.layout.Row(Modifier.weight(1f).fillMaxWidth()) {
+                    for (col in 0..1) {
+                        ArtworkImage(
+                            url = covers[row * 2 + col],
+                            contentDescription = "",
+                            modifier = Modifier.weight(1f).fillMaxSize(),
+                            shape = RoundedCornerShape(0.dp),
+                            decodeSizePx = 120
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        ArtworkImage(
+            url = covers.firstOrNull().orEmpty(),
+            contentDescription = playlist.title,
+            modifier = Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(0.dp),
+            decodeSizePx = 200
+        )
     }
 }
 
@@ -845,7 +1012,8 @@ private fun PlaylistRow(
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 5.dp)
             // liquid-glass card per playlist; the clip lives in glassCard, so the ripple-free tap stays inside it
-            .glassCard(RoundedCornerShape(22.dp), GlassWeight.Thin)
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -863,14 +1031,14 @@ private fun PlaylistRow(
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
                 color = Mx.ink,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = Mx.mist,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
         }
     }
@@ -906,7 +1074,6 @@ private fun CoverTile(
                 .aspectRatio(1f)
                 .clip(coverShape)
                 .background(Mx.slabHigh)
-                .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), coverShape)
         ) {
             cover()
             if (highlight) {
@@ -943,19 +1110,20 @@ private fun CoverTile(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = if (isCircle) TextAlign.Center else TextAlign.Start,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().mxMarquee()
         )
         Spacer(modifier = Modifier.height(2.dp))
     }
 }
 
-private data class LibraryTile(val name: String, val description: String, val thumbnailUrl: String)
+private data class LibraryTile(val name: String, val description: String, val thumbnailUrl: String, val id: String = "")
 
 /** Grid of covers (square) or avatars (circle) built from the user's own songs. */
 @Composable
 private fun CatalogGridSection(
     items: List<LibraryTile>,
     isCircle: Boolean = false,
+    artistPhoto: (suspend (String) -> String?)? = null,
     bottomPadding: Dp,
     header: @Composable () -> Unit,
     onTileClick: (LibraryTile) -> Unit = {}
@@ -970,24 +1138,41 @@ private fun CatalogGridSection(
         item(key = "lib_header", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }, contentType = "lib_header") {
             Box(Modifier.fillMaxWidth().bleedHorizontally(20.dp)) { header() }
         }
-        items(
+        itemsIndexed(
             items = items,
-            key = { "tile_${it.name}" },
-            contentType = { "catalog_tile" }
-        ) { tile ->
+            key = { idx, tile -> "tile_${idx}_${tile.id.ifBlank { tile.name }}" },
+            contentType = { _, _ -> "catalog_tile" }
+        ) { _, tile ->
             CoverTile(
                 title = tile.name,
                 subtitle = tile.description,
                 isCircle = isCircle,
                 onClick = { onTileClick(tile) },
                 cover = {
-                    ArtworkImage(
-                        url = tile.thumbnailUrl,
-                        contentDescription = tile.name,
-                        modifier = Modifier.fillMaxSize(),
-                        shape = RoundedCornerShape(0.dp),
-                        decodeSizePx = 300
-                    )
+                    val photo = if (artistPhoto == null) null else {
+                        androidx.compose.runtime.produceState<String?>(null, tile.name) { value = artistPhoto(tile.name) }.value
+                    }
+                    if (artistPhoto != null && photo == null) {
+                        // while loading, or when no photo exists: the initial, never a song cover
+                        Box(
+                            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                tile.name.take(1).uppercase(),
+                                style = MaterialTheme.typography.displaySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        ArtworkImage(
+                            url = photo ?: tile.thumbnailUrl,
+                            contentDescription = tile.name,
+                            modifier = Modifier.fillMaxSize(),
+                            shape = RoundedCornerShape(0.dp),
+                            decodeSizePx = 300
+                        )
+                    }
                 }
             )
         }
@@ -1003,7 +1188,7 @@ private fun albumTiles(tracks: List<TrackItem>): List<LibraryTile> =
 
 private fun artistTiles(tracks: List<TrackItem>): List<LibraryTile> =
     tracks.filter { it.artist.isNotBlank() }
-        .groupBy { it.artist.substringBefore(',').substringBefore('&').trim() }
+        .groupBy { com.example.data.model.displayArtists(it.artist).substringBefore(" \u2022 ").trim() }
         .map { (artist, list) ->
             LibraryTile(artist, if (list.size == 1) "1 song" else "${list.size} songs", list.first().thumbnailUrl)
         }

@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.material.icons.filled.AllInclusive
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
+import com.example.data.model.displayArtists
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -131,7 +136,7 @@ fun QueueActionRow(
             accent = accent,
             onClick = onRepeat
         )
-        QueueChip(label = "Similar", icon = Icons.Filled.AutoAwesome, active = false, accent = accent, onClick = onRefill)
+        QueueChip(label = "Autoplay", icon = Icons.Filled.AllInclusive, active = AutoplaySwitch.enabled, accent = accent, onClick = { AutoplaySwitch.toggle() })
         Spacer(Modifier.weight(1f))
         QueueChip(label = "Clear", icon = Icons.Filled.Delete, active = false, accent = accent, enabled = canClear, onClick = onClear)
     }
@@ -160,7 +165,7 @@ private fun QueueChip(
     )
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
         label = "queue_chip_scale"
     )
     Row(
@@ -184,7 +189,7 @@ private fun QueueChip(
             text = label,
             color = fg,
             maxLines = 1,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
@@ -198,6 +203,7 @@ fun QueueNowPlayingCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ink = MaterialTheme.colorScheme.onSurface
     val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
@@ -229,16 +235,16 @@ fun QueueNowPlayingCard(
                 title = item.title,
                 isExplicit = item.isExplicit,
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-                color = Color.White,
-                badgeContainerColor = Color.White.copy(alpha = 0.22f),
-                badgeContentColor = Color.White
+                color = ink,
+                badgeContainerColor = ink.copy(alpha = 0.22f),
+                badgeContentColor = ink
             )
             Text(
-                text = item.artist,
-                color = Color.White.copy(alpha = 0.72f),
+                text = displayArtists(item.artist),
+                color = ink.copy(alpha = 0.72f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp)
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
         }
     }
@@ -246,6 +252,7 @@ fun QueueNowPlayingCard(
 
 @Composable
 fun QueueSectionLabel(text: String, trailing: String = "", modifier: Modifier = Modifier) {
+    val ink = MaterialTheme.colorScheme.onSurface
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -254,14 +261,14 @@ fun QueueSectionLabel(text: String, trailing: String = "", modifier: Modifier = 
     ) {
         Text(
             text = text,
-            color = Color.White.copy(alpha = 0.92f),
+            color = ink.copy(alpha = 0.92f),
             style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
             modifier = Modifier.weight(1f)
         )
         if (trailing.isNotBlank()) {
             Text(
                 text = trailing,
-                color = Color.White.copy(alpha = 0.55f),
+                color = ink.copy(alpha = 0.55f),
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp)
             )
         }
@@ -277,17 +284,24 @@ fun QueueTrackRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     /** "Because you played ..." for songs autoplay added. */
-    reason: String? = null
+    reason: String? = null,
+    /** Colour of the playing cover; tints the card. */
+    accent: Color = Color(0xFF2DD4BF),
+    onRemove: () -> Unit = {}
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val ink = MaterialTheme.colorScheme.onSurface
+    val shape = RoundedCornerShape(14.dp)
+    var menuOpen by remember { mutableStateOf(false) }
+    val lightQueue = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val cardBase = androidx.compose.ui.graphics.lerp(if (lightQueue) Color.White else Color(0xFF101314), accent, if (lightQueue) 0.10f else 0.16f)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // flat rows like Apple Music: no card, no border. Only a soft highlight while pressed or being dragged.
+    // one soft card per song, a shade lighter while pressed or being dragged
     val rowColor by animateColorAsState(
         targetValue = when {
-            dragging -> Color.White.copy(alpha = 0.14f)
-            pressed -> Color.White.copy(alpha = 0.08f)
-            else -> Color.Transparent
+            dragging -> androidx.compose.ui.graphics.lerp(cardBase, ink, 0.12f)
+            pressed -> androidx.compose.ui.graphics.lerp(cardBase, ink, 0.08f)
+            else -> cardBase
         },
         animationSpec = tween(140),
         label = "queue_row_bg"
@@ -295,11 +309,13 @@ fun QueueTrackRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 12.dp, vertical = 3.dp)
             .clip(shape)
             .background(rowColor)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
+            // after clickable, so a long-press drag consumes the release and does not also play the song
+            .then(handleModifier)
+            .padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ArtworkImage(
@@ -314,38 +330,48 @@ fun QueueTrackRow(
                 title = item.title,
                 isExplicit = item.isExplicit,
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium),
-                color = Color.White,
-                badgeContainerColor = Color.White.copy(alpha = 0.22f),
-                badgeContentColor = Color.White
+                color = ink,
+                badgeContainerColor = ink.copy(alpha = 0.22f),
+                badgeContentColor = ink
             )
             val duration = if (item.durationSeconds > 0) TrackMetadataFormatter.formatDurationSeconds(item.durationSeconds) else ""
             Text(
-                text = if (duration.isEmpty()) item.artist else "${item.artist} \u2022 $duration",
-                color = Color.White.copy(alpha = 0.62f),
+                text = listOf(displayArtists(item.artist), item.album.ifBlank { duration })
+                    .filter { it.isNotBlank() }.joinToString(" \u2022 "),
+                color = ink.copy(alpha = 0.62f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp)
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp), modifier = androidx.compose.ui.Modifier.mxMarquee()
             )
             if (!reason.isNullOrBlank()) {
                 Text(
                     text = reason,
-                    color = Color.White.copy(alpha = 0.42f),
+                    color = ink.copy(alpha = 0.42f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)
                 )
             }
         }
-        Box(
-            modifier = handleModifier.size(48.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Menu,
-                contentDescription = "Drag to reorder",
-                tint = Color.White.copy(alpha = if (dragging) 1f else 0.7f),
-                modifier = Modifier.size(24.dp)
-            )
+        Box {
+            androidx.compose.material3.IconButton(onClick = { menuOpen = true }) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = "Song options",
+                    tint = ink.copy(alpha = 0.7f),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text("Play now") },
+                    onClick = { menuOpen = false; onClick() }
+                )
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text("Remove from queue") },
+                    onClick = { menuOpen = false; onRemove() }
+                )
+            }
         }
     }
 }
@@ -353,6 +379,7 @@ fun QueueTrackRow(
 /** Shown under the playing song when nothing else is queued. */
 @Composable
 fun QueueEmptyState(onRefill: () -> Unit, modifier: Modifier = Modifier) {
+    val ink = MaterialTheme.colorScheme.onSurface
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -363,18 +390,18 @@ fun QueueEmptyState(onRefill: () -> Unit, modifier: Modifier = Modifier) {
         Icon(
             imageVector = Icons.AutoMirrored.Filled.QueueMusic,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.5f),
+            tint = ink.copy(alpha = 0.5f),
             modifier = Modifier.size(40.dp)
         )
         Text(
             text = "Nothing queued after this",
-            color = Color.White,
+            color = ink,
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         )
         Text(
             text = "Add songs from anywhere with \"Play next\", or let Mixtape fill the queue with similar songs.",
-            color = Color.White.copy(alpha = 0.6f),
+            color = ink.copy(alpha = 0.6f),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp)
         )
@@ -383,7 +410,7 @@ fun QueueEmptyState(onRefill: () -> Unit, modifier: Modifier = Modifier) {
             label = "Fill with similar songs",
             icon = Icons.Filled.AutoAwesome,
             active = true,
-            accent = Color.White,
+            accent = ink,
             onClick = onRefill
         )
     }
@@ -483,7 +510,7 @@ fun SwipeToRemoveRow(
                         scope.launch {
                             offset.animateTo(
                                 0f,
-                                spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+                                spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
                                 initialVelocity = velocity
                             )
                         }
@@ -531,4 +558,10 @@ fun SwipeToRemoveRow(
             }
         ) { content() }
     }
+}
+
+/** Mirrors the "Autoplay similar songs" setting so player buttons can show and flip it. */
+object AutoplaySwitch {
+    var enabled by androidx.compose.runtime.mutableStateOf(true)
+    var toggle: () -> Unit = {}
 }

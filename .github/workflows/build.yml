@@ -42,11 +42,34 @@ jobs:
     name: Unit Tests
     if: ${{ !inputs.build_only }}
     runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    env:
+      DISCORD_APPLICATION_ID: ${{ vars.DISCORD_APPLICATION_ID }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
+
+      - name: Checkout private Discord SDK
+        if: ${{ vars.DISCORD_SDK_REPOSITORY != '' && secrets.DISCORD_SDK_REPO_TOKEN != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.DISCORD_SDK_REPOSITORY }}
+          ref: ${{ vars.DISCORD_SDK_REF }}
+          token: ${{ secrets.DISCORD_SDK_REPO_TOKEN }}
+          path: private-discord-sdk
+
+      - name: Install and verify Discord SDK
+        if: ${{ vars.DISCORD_SDK_REPOSITORY != '' && secrets.DISCORD_SDK_REPO_TOKEN != '' }}
+        env:
+          SDK_SHA256: ${{ vars.DISCORD_SDK_SHA256 }}
+        run: |
+          set -euo pipefail
+          test -n "$SDK_SHA256"
+          test -f private-discord-sdk/discord_partner_sdk.aar
+          mkdir -p app/libs
+          install -m 0644 private-discord-sdk/discord_partner_sdk.aar app/libs/discord_partner_sdk.aar
+          echo "$SDK_SHA256  app/libs/discord_partner_sdk.aar" | sha256sum -c -
 
       - name: Set up JDK
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -92,11 +115,33 @@ jobs:
     runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     env:
       SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+      DISCORD_APPLICATION_ID: ${{ vars.DISCORD_APPLICATION_ID }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
+
+      - name: Checkout private Discord SDK
+        if: ${{ vars.DISCORD_SDK_REPOSITORY != '' && secrets.DISCORD_SDK_REPO_TOKEN != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.DISCORD_SDK_REPOSITORY }}
+          ref: ${{ vars.DISCORD_SDK_REF }}
+          token: ${{ secrets.DISCORD_SDK_REPO_TOKEN }}
+          path: private-discord-sdk
+
+      - name: Install and verify Discord SDK
+        if: ${{ vars.DISCORD_SDK_REPOSITORY != '' && secrets.DISCORD_SDK_REPO_TOKEN != '' }}
+        env:
+          SDK_SHA256: ${{ vars.DISCORD_SDK_SHA256 }}
+        run: |
+          set -euo pipefail
+          test -n "$SDK_SHA256"
+          test -f private-discord-sdk/discord_partner_sdk.aar
+          mkdir -p app/libs
+          install -m 0644 private-discord-sdk/discord_partner_sdk.aar app/libs/discord_partner_sdk.aar
+          echo "$SDK_SHA256  app/libs/discord_partner_sdk.aar" | sha256sum -c -
 
       - name: Set up JDK
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0

@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.filled.AllInclusive
+import com.example.ui.components.mxMarquee
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.ui.graphics.luminance
+import com.example.ui.theme.playerPaper
+import com.example.ui.theme.playerInk
+import com.example.data.model.displayArtists
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.provider.Settings
@@ -89,6 +97,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -339,6 +348,8 @@ fun NowPlayingSheet(
     var panePickedSynced by remember { mutableStateOf(true) }
     // lines handed to the share card when it was opened from the pane (null = use the raw provider lines)
     var shareFromPaneLines by remember { mutableStateOf<List<String>?>(null) }
+    // timing of the same pane lines, so the share card can show the real timestamp and cut a karaoke clip
+    var shareFromPaneSynced by remember { mutableStateOf<List<com.example.lyrics.model.SyncedLine>?>(null) }
     var showTrackActions by remember { mutableStateOf(false) }
     // Lyrics page: "Select lines" panel, style sheet (backdrop + text size), song info, and the controls that tuck
     // away while the lyrics are being scrolled by hand
@@ -378,6 +389,7 @@ fun NowPlayingSheet(
         paneSelecting = false
         panePicked = emptySet()
         shareFromPaneLines = null
+        shareFromPaneSynced = null
         lyricsControlsHidden = false
         lyricsWakeStamp++
     }
@@ -391,7 +403,6 @@ fun NowPlayingSheet(
         lyricsWakeStamp++
     }
     // The "Full-Screen Edge-to-Edge Artwork" switch alone decides: on = full-screen artwork, off = classic album card.
-    val fullArt = userSettings.fullScreenArtwork
 
     // Motion artwork: resolved in the background (cached); nothing is shown or reported if no source has a video.
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -413,12 +424,37 @@ fun NowPlayingSheet(
         // Network motion loops always run (the old "Stream motion loops" switch was removed)
         if (userSettings.motionArtwork || spotifyOn) {
             androidx.compose.runtime.snapshotFlow { bufferingNow }.first { !it }
-            // Stagger canvas resolution after playback & cover transitions settle so start-of-track stays smooth.
-            kotlinx.coroutines.delay(800)
+            // a short beat so the cover transition starts first (remembered videos then appear almost at once)
+            kotlinx.coroutines.delay(150)
             value = CanvasServices.resolver(appContext).resolve(track).getOrNull()
         }
     }
     val effectiveCanvas = canvas
+    // Light theme gets a light player. Video (canvas, music video) and Theater mode keep the dark one.
+    val lightPlayer = MaterialTheme.colorScheme.background.luminance() > 0.5f &&
+        effectiveCanvas == null && !theaterMode && activePane != PlayerPane.VIDEO &&
+        // AMOLED lyrics means black, in the light theme too
+        !(activePane == PlayerPane.LYRICS && lyricsBackdrop == LyricsBackdropStyle.AMOLED)
+    androidx.compose.runtime.SideEffect {
+        com.example.ui.theme.ArtworkPageInk.player =
+            if (lightPlayer) com.example.ui.theme.ArtworkPageInk.Dark else Color.White
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { com.example.ui.theme.ArtworkPageInk.player = Color.White }
+    }
+    // The "Full-Screen Edge-to-Edge Artwork" switch decides, except on the light player, which frames the cover so
+    // the title and top bar never sit on the picture.
+    val fullArt = userSettings.fullScreenArtwork && !lightPlayer
+    val classicAmoled = !fullArt && userSettings.classicAmoledBackground
+    // Find the next song's video while this one plays; the answer is cached, so it is ready at the skip.
+    val upNext = playbackState.queue.getOrNull(playbackState.currentIndex + 1)
+    androidx.compose.runtime.LaunchedEffect(upNext?.videoId, userSettings.motionArtwork, userSettings.spotifyCanvas) {
+        val next = upNext ?: return@LaunchedEffect
+        if (userSettings.motionArtwork || (spotifyLoggedIn && userSettings.spotifyCanvas)) {
+            kotlinx.coroutines.delay(4_000)
+            CanvasServices.resolver(appContext).resolve(next)
+        }
+    }
     var canvasReady by remember(effectiveCanvas?.videoUrl) { mutableStateOf(false) }
     var canvasFailed by remember(effectiveCanvas?.videoUrl) { mutableStateOf(false) }
     // A video that errors is retried twice (a dropped connection is common) before it is given up on for this song.
@@ -440,25 +476,41 @@ fun NowPlayingSheet(
             )
         }
     }
-    val isSpotifyCanvas = effectiveCanvas != null &&
+    val isSpotifyCanvas = !classicAmoled && effectiveCanvas != null &&
         (effectiveCanvas.source.equals("spotify", ignoreCase = true) || effectiveCanvas.aspectRatio < 0.70f)
     var canvasControlsHidden by remember(track.videoId, effectiveCanvas?.videoUrl) { mutableStateOf(false) }
 
+    // The chosen picture size. A fixed-size source is re-resolved for the new size; an HLS source is adjusted in place.
+    var videoQuality by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("Auto") }
+    val videoResolveHeight = com.example.ui.components.videoResolveHeight(videoQuality)
+    val lastResolvedVideoTrack = remember { arrayOfNulls<String>(1) }
     val videoState by produceState<Result<com.example.data.innertube.InnerTubeRepository.MusicVideoSource>?>(
-        initialValue = null, track.videoId, activePane == PlayerPane.VIDEO
+        initialValue = null, track.videoId, activePane == PlayerPane.VIDEO, videoResolveHeight
     ) {
         if (activePane != PlayerPane.VIDEO) {
             value = null
+            lastResolvedVideoTrack[0] = null
         } else {
-            value = null
+            // a new song starts from nothing; a new size keeps the current picture until the new stream is ready
+            if (lastResolvedVideoTrack[0] != track.videoId) value = null
+            lastResolvedVideoTrack[0] = track.videoId
             val app = appContext as? android.app.Application
             value = if (app != null) {
-                com.example.player.PulseServices.repository(app).resolveMusicVideo(track).also { r ->
+                com.example.player.PulseServices.repository(app).resolveMusicVideo(track, videoResolveHeight).also { r ->
                     r.exceptionOrNull()?.let { com.example.security.SafeLog.w("MusicVideo", "resolve failed for ${track.videoId}", it) }
                 }
             } else {
                 Result.failure(IllegalStateException("Video unavailable"))
             }
+        }
+    }
+    // How far ahead of the song the video is (an intro). Measured in the background; 0 until it is known or when it cannot be.
+    val videoSyncOffsetMs by produceState(0L, track.videoId, videoState?.getOrNull()?.resolvedVideoId) {
+        value = 0L
+        val src = videoState?.getOrNull()
+        val app = appContext as? android.app.Application
+        if (src != null && app != null) {
+            value = com.example.player.PulseServices.repository(app).measureMusicVideoOffsetMs(track, src) ?: 0L
         }
     }
     var videoReady by remember(track.videoId, activePane) { mutableStateOf(false) }
@@ -643,7 +695,7 @@ fun NowPlayingSheet(
                 scaleX = s
                 scaleY = s
             }
-            .background(Color.Black)
+            .background(playerPaper)
             .pointerInput(canSwipeDismissPlayer, dismissThresholdPx) {
                 if (!canSwipeDismissPlayer) return@pointerInput
                 val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
@@ -737,6 +789,7 @@ fun NowPlayingSheet(
             effectiveCanvas != null &&
             !canvasFailed &&
             !isSpotifyCanvas &&
+            !classicAmoled &&
             activePane == PlayerPane.PLAYER &&
             !solidUi
         val appleMesh = com.example.ui.components.rememberAppleMusicMesh(
@@ -744,18 +797,22 @@ fun NowPlayingSheet(
             seed = track.videoId.hashCode(),
             enabled = showAppleMeshAnimatedArtwork
         )
-        PlayerBackdrop(
-            url = effectiveArtworkUrl,
-            fallbackUrl = com.example.data.model.ArtworkRegistry.hdUrl(track, artworkResPx),
-            isPlaying = playbackState.isPlaying && activePane != PlayerPane.LYRICS && !solidUi && backdropActive,
-            // the static cover steps aside only once the video is really rendering
-            showHero = fullArt && activePane == PlayerPane.PLAYER && !canvasReady,
-            animated = false,
-            gradientBlur = userSettings.gradientBlurCanvas && !solidUi,
-            trackId = track.videoId,
-            useActiveAlbumColors = true,
-            modifier = Modifier.fillMaxSize().hazeSource(hazeState)
-        )
+        if (classicAmoled) {
+            Box(Modifier.fillMaxSize().background(playerPaper).hazeSource(hazeState))
+        } else {
+            PlayerBackdrop(
+                url = effectiveArtworkUrl,
+                fallbackUrl = com.example.data.model.ArtworkRegistry.hdUrl(track, artworkResPx),
+                isPlaying = playbackState.isPlaying && activePane != PlayerPane.LYRICS && !solidUi && backdropActive,
+                // the static cover steps aside only once the video is really rendering
+                showHero = fullArt && activePane == PlayerPane.PLAYER && !canvasReady,
+                animated = false,
+                gradientBlur = userSettings.gradientBlurCanvas && !solidUi,
+                trackId = track.videoId,
+                useActiveAlbumColors = true,
+                modifier = Modifier.fillMaxSize().hazeSource(hazeState)
+            )
+        }
         // The blurred mesh is an opaque full-screen layer: drawn while the video is still loading it hid the real
         // cover and the whole artwork area looked like one blurred smear. It now fades in only once the video is
         // really rendering (the static cover stays visible until then) and fades back out if the video drops.
@@ -765,7 +822,10 @@ fun NowPlayingSheet(
             label = "mesh_base_alpha"
         )
         if (meshBaseAlpha > 0.01f) {
-            val meshSeamDp = (constraints.maxHeight / density.density * 0.56f).dp
+            val meshSeamDp = (com.example.ui.components.edgeArtHeightDp(
+                constraints.maxWidth / density.density, constraints.maxHeight / density.density,
+                effectiveCanvas?.aspectRatio
+            ) * 0.97f).dp
             com.example.ui.components.AppleMusicMeshBackdrop(
                 mesh = appleMesh,
                 seam = meshSeamDp,
@@ -779,8 +839,8 @@ fun NowPlayingSheet(
         // fading smoothly in and out as the user switches between Player and Lyrics.
         AnimatedVisibility(
             visible = activePane == PlayerPane.LYRICS,
-            enter = fadeIn(tween(420, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(340, easing = FastOutSlowInEasing)),
+            enter = fadeIn(com.example.ui.components.MxMotion.screen()),
+            exit = fadeOut(com.example.ui.components.MxMotion.screen()),
             modifier = Modifier.fillMaxSize()
         ) {
             androidx.compose.animation.Crossfade(
@@ -789,7 +849,7 @@ fun NowPlayingSheet(
                     solidUi -> LyricsBackdropStyle.COLOUR
                     else -> lyricsBackdrop
                 },
-                animationSpec = tween(500),
+                animationSpec = com.example.ui.components.MxMotion.artwork(),
                 modifier = Modifier.fillMaxSize().hazeSource(hazeState),
                 label = "lyrics_backdrop"
             ) { style ->
@@ -847,20 +907,35 @@ fun NowPlayingSheet(
             // (a dark rectangle). Flat tint so white text stays crisp over bright waves, plus a scrim behind the controls.
             val scrimAlpha by animateFloatAsState(if (lyricsControlsHidden) 0f else 1f, tween(300), label = "lyrics_scrim")
             Box(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (lightPlayer) 0f else 0.25f)))
                 Box(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(300.dp)
                         .graphicsLayer { alpha = scrimAlpha }
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.5f))))
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = if (lightPlayer) 0f else 0.5f))))
                 )
             }
         }
 
-        if (!theaterMode && effectiveCanvas != null && !canvasFailed && activePane == PlayerPane.PLAYER) {
-            val animatedArtHeightDp = (constraints.maxHeight / density.density * 0.58f).dp
+        // Light player: a soft white wash over whichever backdrop is showing keeps the cover's colour but lets
+        // dark text read. Thinner behind the lyrics, so the chosen background option stays visible.
+        val washAlpha by animateFloatAsState(
+            when {
+                activePane != PlayerPane.LYRICS -> 0.82f
+                solidUi || lyricsBackdrop == LyricsBackdropStyle.COLOUR -> 0.58f
+                else -> 0.66f
+            },
+            tween(300), label = "light_wash"
+        )
+        if (lightPlayer) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = washAlpha)))
+
+        if (!classicAmoled && !theaterMode && effectiveCanvas != null && !canvasFailed && activePane == PlayerPane.PLAYER) {
+            val animatedArtHeightDp = com.example.ui.components.edgeArtHeightDp(
+                constraints.maxWidth / density.density, constraints.maxHeight / density.density,
+                effectiveCanvas.aspectRatio
+            ).dp
             // key(): every retry builds a brand-new player (the old one is released)
             Box(
                 modifier = Modifier
@@ -932,7 +1007,7 @@ fun NowPlayingSheet(
             // Top bar: plain transparent icons. On the lyrics page it becomes the song header (cover, title, like, share).
             androidx.compose.animation.Crossfade(
                 targetState = activePane == PlayerPane.LYRICS,
-                animationSpec = tween(380, easing = FastOutSlowInEasing),
+                animationSpec = com.example.ui.components.MxMotion.screen(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .pointerInput(activePane) {
@@ -979,7 +1054,7 @@ fun NowPlayingSheet(
                         imageVector = Icons.Filled.KeyboardArrowDown,
                         contentDescription = stringResource(R.string.cd_collapse_player),
                         modifier = Modifier.size(32.dp),
-                        tint = Color.White
+                        tint = playerInk
                     )
                 }
 
@@ -998,25 +1073,25 @@ fun NowPlayingSheet(
                 ) {
                     Text(
                         text = topTag,
-                        color = Color.White.copy(alpha = 0.96f),
+                        color = playerInk.copy(alpha = 0.96f),
                         fontFamily = com.example.ui.theme.MontserratFamily,
                         fontSize = 13.sp,
                         lineHeight = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.6.sp,
                         maxLines = 1,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     Text(
                         text = sourceTitle,
-                        color = Color.White.copy(alpha = 0.80f),
+                        color = playerInk.copy(alpha = 0.80f),
                         fontFamily = com.example.ui.theme.MontserratFamily,
                         fontSize = 15.sp,
                         lineHeight = 19.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = androidx.compose.ui.Modifier.mxMarquee()
                     )
                 }
 
@@ -1030,10 +1105,10 @@ fun NowPlayingSheet(
                     var dotsTurns by remember { mutableIntStateOf(0) }
                     val dotsScale by animateFloatAsState(
                         if (dotsPressed) 0.82f else 1f,
-                        spring(dampingRatio = 0.45f, stiffness = 500f), label = "dots_scale"
+                        spring(dampingRatio = 0.86f, stiffness = 500f), label = "dots_scale"
                     )
                     val dotsRotation by animateFloatAsState(
-                        dotsTurns * 90f, spring(dampingRatio = 0.55f, stiffness = 260f), label = "dots_rotation"
+                        dotsTurns * 90f, spring(dampingRatio = 0.86f, stiffness = 260f), label = "dots_rotation"
                     )
                     IconButton(
                         onClick = { dotsTurns++; showTrackActions = true },
@@ -1041,7 +1116,7 @@ fun NowPlayingSheet(
                         modifier = Modifier.size(52.dp)
                     ) {
                         Icon(
-                            Icons.Filled.MoreVert, "More", tint = Color.White,
+                            Icons.Filled.MoreVert, "More", tint = playerInk,
                             modifier = Modifier.size(34.dp).graphicsLayer {
                                 scaleX = dotsScale; scaleY = dotsScale; rotationZ = dotsRotation
                             }
@@ -1156,23 +1231,36 @@ fun NowPlayingSheet(
                 ) { pane ->
                     when (pane) {
                         PlayerPane.PLAYER -> {
-                            val showCard = !fullArt && !(effectiveCanvas != null && !canvasFailed && canvasReady)
+                            val showCard = !fullArt &&
+                                (classicAmoled || !(effectiveCanvas != null && !canvasFailed && canvasReady))
                             if (showCard) {
                                 BoxWithConstraints(
                                     modifier = Modifier.fillMaxSize().padding(bottom = 12.dp),
+                                    // centred between the top bar and the title
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    val side = min(maxWidth * 0.95f, maxHeight * 0.96f)
+                                    // 24 dp from the screen edge (the page column already pads 20 dp)
+                                    val side = min(maxWidth - 8.dp, maxHeight * 0.96f)
+                                    val playing = playbackState.isPlaying || playbackState.isBuffering
+                                    val cardScale by animateFloatAsState(
+                                        if (playing) 1f else 0.8f,
+                                        spring(dampingRatio = 0.9f, stiffness = 300f),
+                                        label = "classic_art_scale"
+                                    )
+                                    val cardShape = RoundedCornerShape(14.dp)
                                     Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        shadowElevation = 20.dp,
+                                        shape = cardShape,
+                                        shadowElevation = if (playing) 20.dp else 6.dp,
                                         color = Color.Transparent,
-                                        modifier = Modifier.size(side)
+                                        border = BorderStroke(0.5.dp, playerInk.copy(alpha = 0.12f)),
+                                        modifier = Modifier
+                                            .size(side)
+                                            .graphicsLayer { scaleX = cardScale; scaleY = cardScale }
                                     ) {
                                         ArtworkImage(
                                             url = effectiveArtworkUrl,
                                             contentDescription = stringResource(R.string.cd_album_art),
-                                            shape = RoundedCornerShape(14.dp),
+                                            shape = cardShape,
                                             decodeSizePx = artworkResPx,
                                             retainPreviousOnLoad = true,
                                             modifier = Modifier.fillMaxSize()
@@ -1194,7 +1282,7 @@ fun NowPlayingSheet(
                                     shape = RoundedCornerShape(20.dp),
                                     color = Color.Black,
                                     shadowElevation = 20.dp,
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                                    border = BorderStroke(1.dp, playerInk.copy(alpha = 0.14f)),
                                     modifier = (if (videoAspect >= 1f) Modifier.fillMaxWidth() else Modifier.fillMaxHeight())
                                         .aspectRatio(videoAspect.coerceIn(0.45f, 2.4f))
                                 ) {
@@ -1213,7 +1301,7 @@ fun NowPlayingSheet(
                                                     Text(
                                                         text = "Loading music video…",
                                                         style = MaterialTheme.typography.bodySmall,
-                                                        color = Color.White.copy(alpha = 0.72f)
+                                                        color = playerInk.copy(alpha = 0.72f)
                                                     )
                                                 }
                                             }
@@ -1226,7 +1314,7 @@ fun NowPlayingSheet(
                                                     Text(
                                                         text = "No music video available for this track",
                                                         style = MaterialTheme.typography.bodyMedium,
-                                                        color = Color.White.copy(alpha = 0.80f),
+                                                        color = playerInk.copy(alpha = 0.80f),
                                                         textAlign = TextAlign.Center
                                                     )
                                                     TextButton(onClick = { activePane = PlayerPane.PLAYER }) {
@@ -1253,7 +1341,10 @@ fun NowPlayingSheet(
                                                                 onToggleFullscreen = { videoFullscreen = false },
                                                                 onReadyChange = { videoReady = it },
                                                                 onError = { videoFailed = true },
-                                                                onVideoAspectChanged = { videoAspect = it }
+                                                                onVideoAspectChanged = { videoAspect = it },
+                                                                quality = videoQuality,
+                                                                onQualityChange = { videoQuality = it },
+                                                                syncOffsetMs = videoSyncOffsetMs
                                                             )
                                                         }
                                                     }
@@ -1267,7 +1358,10 @@ fun NowPlayingSheet(
                                                         onToggleFullscreen = { videoFullscreen = true },
                                                         onReadyChange = { videoReady = it },
                                                         onError = { videoFailed = true },
-                                                        onVideoAspectChanged = { videoAspect = it }
+                                                        onVideoAspectChanged = { videoAspect = it },
+                                                        quality = videoQuality,
+                                                        onQualityChange = { videoQuality = it },
+                                                        syncOffsetMs = videoSyncOffsetMs
                                                     )
                                                 }
                                                 if (!videoReady) {
@@ -1318,7 +1412,12 @@ fun NowPlayingSheet(
                                     playbackRate = userSettings.playbackSpeed,
                                     useBoldFonts = userSettings.useBoldFonts,
                                     accentColor = dynamicAccent,
-                                    flowColor = lyricsFlowColor,
+                                    // a white or pale highlight disappears on the light page
+                                    flowColor = when {
+                                        !lightPlayer || lyricsFlowColor.luminance() < 0.18f -> lyricsFlowColor
+                                        lyricsFlowColor == Color.White -> playerInk
+                                        else -> lerp(lyricsFlowColor, playerInk, 0.55f)
+                                    },
                                     track = track,
                                     showRotatingArtwork = userSettings.animatedFluidLyricsArtwork,
                                     animationStyle = if (userSettings.lyricsAnimationStyle.startsWith("Static", ignoreCase = true)) 2 else 0,
@@ -1349,13 +1448,15 @@ fun NowPlayingSheet(
                                     onConfirmSelection = {
                                         val loaded = playbackState.lyricsState as? LyricsState.Loaded
                                         val synced = loaded?.synced
-                                        shareFromPaneLines = if (panePickedSynced && synced != null) {
+                                        val paneSynced = if (panePickedSynced && synced != null) {
                                             com.example.lyrics.ui.paneLyrics(
                                                 lyrics = synced,
                                                 romanize = userSettings.romanizationEnabled,
                                                 animationStyle = if (userSettings.lyricsAnimationStyle.startsWith("Static", ignoreCase = true)) 2 else 0
-                                            ).lines.map { it.text }
+                                            ).lines
                                         } else null
+                                        shareFromPaneSynced = paneSynced
+                                        shareFromPaneLines = paneSynced?.map { it.text }
                                         lyricSelection = panePicked
                                         paneSelecting = false
                                         shareCardSongOnly = false
@@ -1407,6 +1508,11 @@ fun NowPlayingSheet(
             }
 
             PlayerControlsBlock(
+                // the player only overlaps songs outside the bit-perfect modes and repeat-one
+                crossfadeMs = if (userSettings.soundOriginalQuality || userSettings.soundPureDirect || userSettings.bitPerfectDac ||
+                    userSettings.usbDirectOutput || playbackState.repeatMode == RepeatModeState.ONE ||
+        (playbackState.repeatMode == RepeatModeState.OFF && playbackState.currentIndex >= playbackState.queue.lastIndex)
+                ) 0L else userSettings.crossfadeSeconds * 1000L,
                 track = track,
                 playbackState = playbackState,
                 isLiked = isLiked,
@@ -1422,6 +1528,7 @@ fun NowPlayingSheet(
                 onRetryStream = onRetryStream,
                 lyricsActive = activePane == PlayerPane.LYRICS,
                 showInlineLyrics = activePane == PlayerPane.PLAYER,
+                classicMeta = !fullArt,
                 timeOffsetMs = userSettings.lyricsOffsetMs.toLong(),
                 playbackRate = userSettings.playbackSpeed,
                 romanizeLyrics = userSettings.romanizationEnabled,
@@ -1505,7 +1612,7 @@ fun NowPlayingSheet(
                         ) {
                             com.example.ui.components.MarqueeText(
                                 text = track.title,
-                                color = Color.White,
+                                color = playerInk,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f, fill = false).openAlbumOnTap(track)
@@ -1514,14 +1621,14 @@ fun NowPlayingSheet(
                                 com.example.ui.components.ExplicitBadge(
                                     size = 12.5.dp,
                                     fontSize = 7.8.sp,
-                                    containerColor = Color.White.copy(alpha = 0.10f),
-                                    contentColor = Color.White.copy(alpha = 0.80f)
+                                    containerColor = playerInk.copy(alpha = 0.10f),
+                                    contentColor = playerInk.copy(alpha = 0.80f)
                                 )
                             }
                         }
                         com.example.ui.components.MarqueeText(
-                            text = track.artist,
-                            color = Color.White.copy(alpha = 0.72f),
+                            text = displayArtists(track.artist),
+                            color = playerInk.copy(alpha = 0.72f),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.fillMaxWidth().openArtistOnTap(track)
                         )
@@ -1696,7 +1803,7 @@ fun NowPlayingSheet(
                         .padding(top = 10.dp, bottom = 6.dp)
                         .size(width = 36.dp, height = 4.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.38f))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                 )
                 Box(modifier = Modifier.fillMaxWidth().height(56.dp)) {
                     // expanded: big left-aligned title with remaining count, save-as-playlist & close button
@@ -1715,7 +1822,7 @@ fun NowPlayingSheet(
                             Text(
                                 text = "Playing Next",
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 22.sp),
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1730,8 +1837,8 @@ fun NowPlayingSheet(
                                     else -> (if (upcoming == 1) "1 song" else "$upcoming songs") + " \u2022 " + remaining
                                 },
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                                color = Color.White.copy(alpha = 0.62f),
-                                maxLines = 1
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                         }
                         if (onSaveQueueAsPlaylist != null && entries.isNotEmpty()) {
@@ -1755,7 +1862,7 @@ fun NowPlayingSheet(
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
                                 contentDescription = "Close queue",
-                                tint = Color.White,
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(26.dp)
                             )
                         }
@@ -1802,7 +1909,7 @@ fun NowPlayingSheet(
                     // the dragged row eases up (scale + shadow) and settles back with a soft spring
                     val lift by androidx.compose.animation.core.animateFloatAsState(
                         targetValue = if (dragging) 1f else 0f,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 520f),
                         label = "queue_row_lift"
                     )
 
@@ -1831,7 +1938,7 @@ fun NowPlayingSheet(
                     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
                     val handleModifier = if (isCurrent) Modifier else Modifier.pointerInput(key) {
                         try {
-                            detectDragGestures(
+                            detectDragGesturesAfterLongPress(
                                 onDragStart = {
                                     haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                                     drag.start(key)
@@ -1873,7 +1980,9 @@ fun NowPlayingSheet(
                                 dragging = dragging,
                                 handleModifier = handleModifier,
                                 onClick = { onSelectQueueIndex(entry.index) },
-                                reason = queueReasons[item.videoId]
+                                reason = queueReasons[item.videoId],
+                                accent = dynamicAccent,
+                                onRemove = { onRemoveQueueIndex(removeIndex) }
                             )
                         }
                     }
@@ -1918,33 +2027,35 @@ fun NowPlayingSheet(
                         com.example.ui.components.MarqueeText(
                             text = track.title,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 17.sp),
-                            color = Color.White,
+                            color = playerInk,
                             modifier = Modifier.weight(1f, fill = false).openAlbumOnTap(track)
                         )
                         if (track.isExplicit) {
                             com.example.ui.components.ExplicitBadge(
                                 size = 13.dp,
                                 fontSize = 8.sp,
-                                containerColor = Color.White.copy(alpha = 0.10f),
-                                contentColor = Color.White.copy(alpha = 0.80f)
+                                containerColor = playerInk.copy(alpha = 0.10f),
+                                contentColor = playerInk.copy(alpha = 0.80f)
                             )
                         }
                     }
                     com.example.ui.components.MarqueeText(
-                        text = track.artist,
+                        text = displayArtists(track.artist),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.65f),
+                        color = playerInk.copy(alpha = 0.65f),
                         modifier = Modifier.fillMaxWidth().openArtistOnTap(track)
                     )
                 }
-                IconButton(onClick = onMoreLikeThis) {
-                    Icon(Icons.Filled.AutoAwesome, "More like this", tint = Color.White, modifier = Modifier.size(28.dp))
+                IconButton(onClick = { com.example.ui.components.AutoplaySwitch.toggle() }) {
+                    val on = com.example.ui.components.AutoplaySwitch.enabled
+                    Icon(Icons.Filled.AllInclusive, if (on) "Autoplay on" else "Autoplay off",
+                        tint = playerInk.copy(alpha = if (on) 1f else 0.4f), modifier = Modifier.size(28.dp))
                 }
                 IconButton(onClick = onTogglePlayPause) {
                     if (rememberDebouncedFlag(playbackState.isBuffering)) {
                         com.example.ui.components.WavyLoadingIndicator(
                             size = 24.dp,
-                            color = Color.White,
+                            color = playerInk,
                             strokeWidth = 2.5.dp,
                             alwaysWavy = true
                         )
@@ -1952,7 +2063,7 @@ fun NowPlayingSheet(
                         Icon(
                             imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = stringResource(R.string.cd_play_pause),
-                            tint = Color.White,
+                            tint = playerInk,
                             modifier = Modifier.size(34.dp)
                         )
                     }
@@ -1980,6 +2091,7 @@ fun NowPlayingSheet(
                 onContinue = { picked ->
                     lyricSelection = picked.toSet()
                     shareFromPaneLines = null
+                    shareFromPaneSynced = null
                     showSelectLines = false
                     shareCardSongOnly = false
                     showLyricsShareDialog = true
@@ -1996,11 +2108,19 @@ fun NowPlayingSheet(
                 preselected = lyricSelection.sorted(),
                 accentColor = dynamicAccent,
                 startInSongMode = shareCardSongOnly,
+                positionMs = playbackState.positionMs,
+                durationMs = playbackState.durationMs,
+                synced = if (shareFromPaneLines != null) shareFromPaneSynced
+                else (playbackState.lyricsState as? LyricsState.Loaded)?.synced?.lines,
+                lyricsOffsetMs = userSettings.lyricsOffsetMs.toLong(),
+                isLiked = isLiked,
+                isExplicit = track.isExplicit,
                 onDismiss = {
                     showLyricsShareDialog = false
                     shareCardSongOnly = false
                     lyricSelection = emptySet()
                     shareFromPaneLines = null
+                    shareFromPaneSynced = null
                     panePicked = emptySet()
                 }
             )
@@ -2159,7 +2279,9 @@ fun NowPlayingSheet(
                 onMore = { showTrackActions = true },
                 onOpenDevices = { showDevicesSheet = true },
                 // the queue lives in the regular player: leave theater mode to reach it
-                onOpenQueue = { theaterDismissed = true }
+                onOpenQueue = { theaterDismissed = true },
+                isLiked = isLiked,
+                onToggleLike = onUserToggleLike
             )
         }
     }
@@ -2186,12 +2308,12 @@ private fun ExpressiveTransportButton(
     val pressed by interaction.collectIsPressedAsState()
     val corner by animateDpAsState(
         targetValue = if (pressed) 14.dp else height / 2,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 500f),
         label = "xport_corner"
     )
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = 600f),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 600f),
         label = "xport_scale"
     )
     val container by animateColorAsState(containerColor, tween(220), label = "xport_container")
@@ -2217,6 +2339,43 @@ private fun ExpressiveTransportButton(
     }
 }
 
+/** Apple Music Classical order for classic artwork: composer, work, movement, performers. */
+@Composable
+private fun ClassicalMetadata(track: TrackItem, modifier: Modifier = Modifier) {
+    val parts = remember(track.title) { com.example.ui.components.parseClassicalTitle(track.title) }
+    val base = MaterialTheme.typography.bodyLarge
+    Column(modifier) {
+        parts.composer?.let {
+            com.example.ui.components.MarqueeText(
+                text = it.uppercase(),
+                style = base.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.2.sp),
+                color = playerInk.copy(alpha = 0.70f),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+            )
+        }
+        com.example.ui.components.MarqueeText(
+            text = parts.work,
+            style = base.copy(fontSize = 21.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
+            color = playerInk,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp).openAlbumOnTap(track)
+        )
+        parts.movement?.let {
+            com.example.ui.components.MarqueeText(
+                text = it,
+                style = base.copy(fontSize = 17.5.sp, fontWeight = FontWeight.Medium),
+                color = playerInk.copy(alpha = 0.85f),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            )
+        }
+        com.example.ui.components.MarqueeText(
+            text = displayArtists(track.artist),
+            style = base.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Normal),
+            color = playerInk.copy(alpha = 0.60f),
+            modifier = Modifier.fillMaxWidth().openArtistOnTap(track)
+        )
+    }
+}
+
 /** Title + artist + like, thin seek bar with times, and the transport row (white play button, like YT Music). */
 @Composable
 private fun PlayerControlsBlock(
@@ -2235,6 +2394,7 @@ private fun PlayerControlsBlock(
     onRetryStream: () -> Unit,
     lyricsActive: Boolean,
     showInlineLyrics: Boolean = false,
+    classicMeta: Boolean = false,
     timeOffsetMs: Long = 0L,
     playbackRate: Float = 1f,
     romanizeLyrics: Boolean = false,
@@ -2251,7 +2411,8 @@ private fun PlayerControlsBlock(
     onControlsInteraction: () -> Unit = {},
     onSeekDraggingChange: (Boolean) -> Unit = {},
     livePlayback: StateFlow<PlaybackState>? = null,
-    isVisiblyActive: Boolean = true
+    isVisiblyActive: Boolean = true,
+    crossfadeMs: Long = 0L
 ) {
     val tactile = com.example.ui.theme.LocalTactileHaptics.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -2290,9 +2451,23 @@ private fun PlayerControlsBlock(
                         modifier = Modifier.weight(1f),
                         maxLines = 2
                     )
-                    TextButton(onClick = onRetryStream) { Text(stringResource(R.string.action_retry)) }
+                    TextButton(onClick = onRetryStream) {
+                        Text(stringResource(if (playbackState.canTryAlternate) R.string.action_try_another_version else R.string.action_retry))
+                    }
                 }
             }
+        }
+
+        // Quiet retry note ("Reconnecting, attempt 2 of 4"): only while recovering, never next to a hard error.
+        val retryStatus = playbackState.statusMessage
+        if (retryStatus != null && playbackState.isBuffering && playbackState.errorMessage == null) {
+            Text(
+                text = retryStatus,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.fillMaxWidth(), overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
         }
 
         AnimatedVisibility(
@@ -2305,39 +2480,43 @@ private fun PlayerControlsBlock(
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Title + artist, with the Lyrics button on the right
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    com.example.ui.components.MarqueeText(
-                        text = track.title,
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontFamily = com.example.ui.theme.MontserratFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 30.sp,
-                            letterSpacing = (-0.4).sp
-                        ),
-                        color = Color.White,
-                        modifier = Modifier.weight(1f, fill = false).openAlbumOnTap(track)
-                    )
-                    if (track.isExplicit) {
-                        com.example.ui.components.ExplicitBadge(
-                            size = 15.dp,
-                            fontSize = 9.2.sp,
-                            containerColor = Color.White.copy(alpha = 0.10f),
-                            contentColor = Color.White.copy(alpha = 0.82f)
+            if (classicMeta) {
+                ClassicalMetadata(track, Modifier.weight(1f))
+            } else {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        com.example.ui.components.MarqueeText(
+                            text = track.title,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontFamily = com.example.ui.theme.MontserratFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 30.sp,
+                                letterSpacing = (-0.4).sp
+                            ),
+                            color = playerInk,
+                            modifier = Modifier.weight(1f, fill = false).openAlbumOnTap(track)
                         )
+                        if (track.isExplicit) {
+                            com.example.ui.components.ExplicitBadge(
+                                size = 15.dp,
+                                fontSize = 9.2.sp,
+                                containerColor = playerInk.copy(alpha = 0.10f),
+                                contentColor = playerInk.copy(alpha = 0.82f)
+                            )
+                        }
                     }
+                    // Artist line (retries and source switching happen silently in the background)
+                    com.example.ui.components.MarqueeText(
+                        text = displayArtists(track.artist),
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
+                        color = playerInk.copy(alpha = 0.58f),
+                        modifier = Modifier.fillMaxWidth().openArtistOnTap(track)
+                    )
                 }
-                // Artist line (retries and source switching happen silently in the background)
-                com.example.ui.components.MarqueeText(
-                    text = track.artist,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
-                    color = Color.White.copy(alpha = 0.58f),
-                    modifier = Modifier.fillMaxWidth().openArtistOnTap(track)
-                )
             }
             Spacer(Modifier.width(8.dp))
             Row(
@@ -2347,7 +2526,7 @@ private fun PlayerControlsBlock(
                 com.example.ui.components.LikeHeartButton(
                     isLiked = isLiked,
                     likedTint = accentColor,
-                    unlikedTint = Color.White,
+                    unlikedTint = playerInk,
                     contentDescription = if (isLiked) "Unlike" else "Like",
                     burstKey = track.videoId,
                     onClick = onToggleLike,
@@ -2385,7 +2564,8 @@ private fun PlayerControlsBlock(
             onSeekTo = onSeekTo,
             onControlsInteraction = onControlsInteraction,
             onSeekDraggingChange = onSeekDraggingChange,
-            tint = androidx.compose.ui.graphics.lerp(accentColor, Color.White, 0.80f)
+            tint = androidx.compose.ui.graphics.lerp(accentColor, playerInk, 0.80f),
+            crossfadeMs = crossfadeMs
         )
 
         // Transport: sinks smoothly downward during active lyrics playback, rises cleanly on tap or pause
@@ -2403,8 +2583,8 @@ private fun PlayerControlsBlock(
         val m3Transport = com.example.ui.theme.LocalMaterial3Ui.current
         val scheme = MaterialTheme.colorScheme
         // reference look: the big play disc is the song colour pushed almost to white (a warm cream), icons are soft grey
-        val playDisc = androidx.compose.ui.graphics.lerp(accentColor, Color.White, 0.82f)
-        val sideIdle = Color.White.copy(alpha = 0.55f)
+        val playDisc = androidx.compose.ui.graphics.lerp(accentColor, playerInk, 0.82f)
+        val sideIdle = playerInk.copy(alpha = 0.55f)
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -2454,7 +2634,7 @@ private fun PlayerControlsBlock(
                 )
             }
             }
-            // Apple Music style: just the bold rounded glyph, no ring.
+            // Apple Music style: just the bare glyph, no disc or ring (PlayPauseGlyph, optically centred by construction).
             // Material 3 Expressive: a filled container that morphs circle (playing) <-> rounded square (paused).
             val expressivePlay = com.example.ui.theme.LocalMaterial3Ui.current
             val playInteraction = remember { MutableInteractionSource() }
@@ -2465,12 +2645,12 @@ private fun PlayerControlsBlock(
                     playbackState.isPlaying -> 38.dp
                     else -> 24.dp
                 },
-                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 400f),
+                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 400f),
                 label = "play_corner"
             ).value
             val playScale by animateFloatAsState(
                 targetValue = if (expressivePlay && playPressed) 0.92f else 1f,
-                animationSpec = spring(dampingRatio = 0.5f, stiffness = 600f),
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 600f),
                 label = "play_scale"
             )
             Box(
@@ -2481,12 +2661,7 @@ private fun PlayerControlsBlock(
                         scaleY = playScale
                     }
                     .clip(if (expressivePlay) RoundedCornerShape(playCorner) else CircleShape)
-                    .then(
-                        when {
-                            expressivePlay -> Modifier.background(MaterialTheme.colorScheme.primaryContainer)
-                            else -> Modifier.background(playDisc)
-                        }
-                    )
+                    .then(if (expressivePlay) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
                     .then(
                         if (expressivePlay) {
                             Modifier.clickable(
@@ -2505,18 +2680,22 @@ private fun PlayerControlsBlock(
                 if (showSpinner) {
                     com.example.ui.components.WavyLoadingIndicator(
                         size = 32.dp,
-                        color = Color(0xFF0B0B0D),
+                        color = if (expressivePlay) Color(0xFF0B0B0D) else playDisc,
                         strokeWidth = 3.dp,
                         alwaysWavy = true
+                    )
+                } else if (!expressivePlay) {
+                    com.example.ui.components.PlayPauseGlyph(
+                        isPlaying = playbackState.isPlaying,
+                        color = playDisc,
+                        contentDescription = stringResource(R.string.cd_play_pause),
+                        size = 64.dp
                     )
                 } else {
                     Icon(
                         imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = stringResource(R.string.cd_play_pause),
-                        tint = when {
-                            expressivePlay -> MaterialTheme.colorScheme.onPrimaryContainer
-                            else -> Color(0xFF0B0B0D)
-                        },
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier
                             .size(52.dp)
                             // Optical alignment: a triangle's weight sits at its left, so centred by its box it
@@ -2590,7 +2769,8 @@ private fun SeekBarAndTimeSection(
     onControlsInteraction: () -> Unit,
     onSeekDraggingChange: (Boolean) -> Unit,
     /** Colour of the played part and the handle: the song colour pushed toward white (the reference's cream). */
-    tint: Color = Color.White
+    tint: Color = playerInk,
+    crossfadeMs: Long = 0L
 ) {
     val liveState = livePlayback?.collectAsStateWithLifecycle()
     var seekDragging by remember(trackId) { mutableStateOf(false) }
@@ -2634,7 +2814,7 @@ private fun SeekBarAndTimeSection(
             wavy = m3Ui,
             waveAnimating = isPlaying && !isBuffering,
             activeColor = if (m3Ui) MaterialTheme.colorScheme.primary else tint,
-            inactiveColor = if (m3Ui) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f),
+            inactiveColor = if (m3Ui) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else playerInk.copy(alpha = 0.14f),
             restingThumbRadius = 0.dp,
             enabled = hasDuration,
             valueDescription = if (hasDuration) "${TrackMetadataFormatter.formatDurationMs(shownPositionMs)} of ${TrackMetadataFormatter.formatDurationMs(durationMs)}" else null,
@@ -2646,6 +2826,9 @@ private fun SeekBarAndTimeSection(
                 if (seekDragging) seekPreview
                 else com.example.ui.components.computeSeekFraction(currentPosMs(), durationMs)
             },
+            cutFraction = if (crossfadeMs > 0L && hasDuration) {
+                1f - minOf(crossfadeMs, durationMs / 3L).toFloat() / durationMs
+            } else null,
             modifier = Modifier.testTag("player_seek_slider")
         )
         Box(
@@ -2657,9 +2840,9 @@ private fun SeekBarAndTimeSection(
             Text(
                 text = TrackMetadataFormatter.formatDurationMs(shownPositionMs),
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-                color = Color.White.copy(alpha = 0.50f),
+                color = playerInk.copy(alpha = 0.50f),
                 maxLines = 1,
-                modifier = Modifier.align(Alignment.CenterStart)
+                modifier = Modifier.align(Alignment.CenterStart), overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
             if (audioSpecText.isNotBlank()) {
                 Row(
@@ -2672,7 +2855,16 @@ private fun SeekBarAndTimeSection(
                         .lightPressScale(pressedScale = 0.94f) { onOpenAudioPipeline() }
                 ) {
                     val outputKind = com.example.ui.components.rememberAudioOutputKind()
-                    Icon(
+                    // A genuine Atmos stream shows the Atmos mark in place of the output-device icon.
+                    val isAtmos = audioSpecText.contains("ATMOS", ignoreCase = true)
+                    if (isAtmos) {
+                        Icon(
+                            imageVector = Icons.Filled.SurroundSound,
+                            contentDescription = "Dolby Atmos",
+                            tint = playerInk.copy(alpha = 0.92f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    } else Icon(
                         imageVector = if (outputKind == com.example.ui.components.AudioOutputKind.HEADPHONES) {
                             Icons.Rounded.Headphones
                         } else {
@@ -2683,7 +2875,7 @@ private fun SeekBarAndTimeSection(
                         } else {
                             "Playing on speaker"
                         },
-                        tint = Color.White.copy(alpha = 0.62f),
+                        tint = playerInk.copy(alpha = 0.62f),
                         modifier = Modifier.size(13.dp)
                     )
                     com.example.ui.components.MarqueeText(
@@ -2692,16 +2884,16 @@ private fun SeekBarAndTimeSection(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         ),
-                        color = Color.White.copy(alpha = 0.65f)
+                        color = playerInk.copy(alpha = 0.65f)
                     )
                 }
             }
             Text(
                 text = TrackMetadataFormatter.formatDurationMs(durationMs),
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-                color = Color.White.copy(alpha = 0.50f),
+                color = playerInk.copy(alpha = 0.50f),
                 maxLines = 1,
-                modifier = Modifier.align(Alignment.CenterEnd)
+                modifier = Modifier.align(Alignment.CenterEnd), overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
         }
     }
@@ -2718,7 +2910,7 @@ private fun LyricsPane(
     playbackRate: Float = 1f,
     useBoldFonts: Boolean = true,
     accentColor: Color = Color(0xFFFF0000),
-    flowColor: Color = Color.White,
+    flowColor: Color = playerInk,
     track: TrackItem,
     showRotatingArtwork: Boolean = true,
     animationStyle: Int = 0,
@@ -2773,7 +2965,7 @@ private fun LyricsPane(
                     Text(
                         text = "Lyrics not available for this track",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = playerInk,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -2851,7 +3043,7 @@ private fun LyricsPane(
                                     fontSize = 24.sp,
                                     weight = if (useBoldFonts) FontWeight.ExtraBold else FontWeight.Bold
                                 ),
-                                color = if (selectionMode && !picked) Color.White.copy(alpha = 0.78f) else Color.White,
+                                color = if (selectionMode && !picked) playerInk.copy(alpha = 0.78f) else playerInk,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .then(
@@ -2871,8 +3063,8 @@ private fun LyricsPane(
                                                 )
                                                 .background(
                                                     when {
-                                                        picked -> Color.White.copy(alpha = 0.22f)
-                                                        selectionMode -> Color.White.copy(alpha = 0.07f)
+                                                        picked -> playerInk.copy(alpha = 0.22f)
+                                                        selectionMode -> playerInk.copy(alpha = 0.07f)
                                                         else -> Color.Transparent
                                                     }
                                                 )
@@ -2901,16 +3093,16 @@ private fun LyricsPane(
                 Surface(
                     onClick = onCancelSelection,
                     shape = RoundedCornerShape(50),
-                    color = Color(0xFF2A2C31).copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                    color = (if (playerInk == Color.White) Color(0xFF2A2C31) else Color.White).copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, playerInk.copy(alpha = 0.12f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Text("Cancel", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Default.Close, contentDescription = null, tint = playerInk, modifier = Modifier.size(18.dp))
+                        Text("Cancel", color = playerInk, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 val canShare = selectedIndices.isNotEmpty()
@@ -2918,17 +3110,17 @@ private fun LyricsPane(
                     onClick = onConfirmSelection,
                     enabled = canShare,
                     shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = if (canShare) 1f else 0.28f)
+                    color = playerInk.copy(alpha = if (canShare) 1f else 0.28f)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 30.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.Share, contentDescription = null, tint = Color(0xFF0B0B0D), modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Share, contentDescription = null, tint = com.example.ui.theme.playerPaper, modifier = Modifier.size(18.dp))
                         Text(
                             text = if (selectedIndices.size > 1) "Share (${selectedIndices.size}/$maxSelectable)" else "Share",
-                            color = Color(0xFF0B0B0D),
+                            color = com.example.ui.theme.playerPaper,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -2945,7 +3137,7 @@ private fun LyricsPane(
 private fun queueFrostStyle() = GlassStyle.regular.then {
     shape(com.example.ui.theme.MxShape.sheet)
     backgroundColor(Color(0xFF0A0A0E))
-    tint(Color.White.copy(alpha = 0.08f))
+    tint(playerInk.copy(alpha = 0.08f))
     specularIntensity(0.55f)
     ambientResponse(0.30f)
     edgeSoftness(1.5.dp)
@@ -3006,6 +3198,7 @@ internal fun formatPlayerAudioSpec(
             it.equals("FLAC", ignoreCase = true) ||
                 it.equals("ALAC", ignoreCase = true) ||
                 it.equals("WAV", ignoreCase = true) ||
+                it.equals("DOLBY ATMOS", ignoreCase = true) ||
                 it.equals("OPUS", ignoreCase = true) ||
                 it.equals("AAC", ignoreCase = true) ||
                 it.equals("MP3", ignoreCase = true)
@@ -3071,7 +3264,7 @@ private fun InlineKaraokeLyricBar(
                     weight = FontWeight.Bold,
                     tracking = -0.020f
                 ),
-                color = Color.White.copy(alpha = 0.86f),
+                color = playerInk.copy(alpha = 0.86f),
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -3181,18 +3374,14 @@ private fun InlineKaraokeLyricBar(
             // The fill under the title is static (no word-by-word colour), but a line wider than the box still glides.
             val scrollFraction = ((lineFlowProgress - 0.14f) / 0.74f).coerceIn(0f, 1f)
             val lineHScroll = rememberScrollState()
+            val latestScrollFraction by androidx.compose.runtime.rememberUpdatedState(scrollFraction)
             LaunchedEffect(idx) {
                 lineHScroll.scrollTo(0)
-            }
-            LaunchedEffect(scrollFraction, lineHScroll.maxValue, idx) {
-                if (lineHScroll.maxValue > 0) {
-                    val target = (lineHScroll.maxValue * scrollFraction).roundToInt()
-                    if (kotlin.math.abs(lineHScroll.value - target) > 18) {
-                        lineHScroll.animateScrollTo(target, tween(180, easing = FastOutSlowInEasing))
-                    } else {
-                        lineHScroll.scrollTo(target)
+                androidx.compose.runtime.snapshotFlow { latestScrollFraction to lineHScroll.maxValue }
+                    .collect { (fraction, max) ->
+                        // maxValue is Int.MAX_VALUE until the row has been measured
+                        if (max in 1 until Int.MAX_VALUE) lineHScroll.scrollTo((max * fraction).roundToInt())
                     }
-                }
             }
             val firstLyricStartSec = remember(synced) {
                 synced.lines.firstOrNull { it.kind != "break" && it.text.isNotBlank() }?.t ?: 0f
@@ -3257,8 +3446,8 @@ private fun InlineKaraokeLyricBar(
                             wordStates = lineState.wordStates,
                             isDuetRight = false,
                             fontSize = 14.5.sp,
-                            onColor = Color.White,
-                            offColor = Color.White,
+                            onColor = playerInk,
+                            offColor = playerInk,
                             fontWeight = FontWeight.Bold,
                             tracking = -0.020f,
                             animation = 2,
@@ -3273,7 +3462,7 @@ private fun InlineKaraokeLyricBar(
                                 weight = FontWeight.Bold,
                                 tracking = -0.020f
                             ),
-                            color = Color.White,
+                            color = playerInk,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Clip
@@ -3305,7 +3494,7 @@ private fun InlineBreakDots(
                 modifier = Modifier
                     .size(7.dp)
                     .graphicsLayer { alpha = dotAlpha }
-                    .background(Color.White, CircleShape)
+                    .background(playerInk, CircleShape)
             )
         }
     }
@@ -3374,7 +3563,7 @@ private fun PlayerBottomPillBar(
                 val iconScale by animateFloatAsState(
                     targetValue = if (tab.selected) 1.06f else 1f,
                     animationSpec = spring(
-                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
                         stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
                     ),
                     label = "m3PlayerTabScale"
@@ -3404,7 +3593,7 @@ private fun PlayerBottomPillBar(
                         color = fg,
                         fontSize = 11.sp,
                         fontWeight = if (tab.selected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                 }
             }
@@ -3436,7 +3625,7 @@ private fun PlayerBottomPillBar(
 @Composable
 private fun PlayerGlassIconTab(tab: PlayerPillTab) {
     val fg by animateColorAsState(
-        targetValue = if (tab.selected) Color.White else Color.White.copy(alpha = 0.55f),
+        targetValue = if (tab.selected) playerInk else playerInk.copy(alpha = 0.55f),
         animationSpec = tween(180),
         label = "player_icon_tab_fg"
     )
@@ -3469,7 +3658,7 @@ private fun PlayerLyricsPill(tab: PlayerPillTab) {
     )
     val press by animateFloatAsState(
         targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 520f),
         label = "player_lyrics_press"
     )
     Row(
@@ -3481,7 +3670,7 @@ private fun PlayerLyricsPill(tab: PlayerPillTab) {
             }
             .height(38.dp)
             .clip(CircleShape)
-            .drawBehind { drawRect(Color.White.copy(alpha = 0.07f + 0.11f * sel)) }
+            .drawBehind { drawRect(playerInk.copy(alpha = 0.07f + 0.11f * sel)) }
             .clickable(interactionSource = source, indication = null, role = Role.Tab, onClick = tab.onClick)
             .padding(start = 12.dp + (2 * sel).dp, end = 16.dp + (2 * sel).dp)
             .testTag(tab.testTag),
@@ -3491,18 +3680,18 @@ private fun PlayerLyricsPill(tab: PlayerPillTab) {
         Icon(
             imageVector = Icons.Rounded.KeyboardArrowUp,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.7f + 0.2f * sel),
+            tint = playerInk.copy(alpha = 0.7f + 0.2f * sel),
             modifier = Modifier
                 .size(22.dp)
                 .graphicsLayer { rotationZ = 180f * sel }
         )
         Text(
             text = "LYRICS",
-            color = Color.White.copy(alpha = 0.78f + 0.22f * sel),
+            color = playerInk.copy(alpha = 0.78f + 0.22f * sel),
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = (1.4f + 0.5f * sel).sp,
-            maxLines = 1
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
@@ -3593,7 +3782,7 @@ private fun QuickAddToPlaylistDialog(
                         ) {
                             Icon(Icons.Filled.LibraryMusic, null, tint = com.example.ui.theme.Mx.mist)
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(pl.title, color = com.example.ui.theme.Mx.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(pl.title, color = com.example.ui.theme.Mx.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee())
                                 Text("${pl.tracks.size} songs", style = MaterialTheme.typography.bodySmall, color = com.example.ui.theme.Mx.mist)
                             }
                         }
@@ -3649,7 +3838,7 @@ private fun QuickAudioSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Audio", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = com.example.ui.theme.Mx.ink)
-                    Text("${track.title} \u2022 $audioSpec", style = MaterialTheme.typography.bodySmall, color = com.example.ui.theme.Mx.mist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${track.title} \u2022 $audioSpec", style = MaterialTheme.typography.bodySmall, color = com.example.ui.theme.Mx.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee())
                 }
                 TextButton(onClick = onShowSongInfo) { Text("Song info") }
             }
@@ -3704,7 +3893,7 @@ private fun QuickAudioSheet(
                         onClick = { onUpdateSettings { it.copy(equalizerEnabled = true, equalizerPreset = preset) } },
                         shape = CircleShape,
                         color = if (active) accentColor.copy(alpha = 0.24f) else com.example.ui.theme.Mx.slabHigh,
-                        border = BorderStroke(1.dp, if (active) accentColor else Color.White.copy(alpha = 0.10f))
+                        border = BorderStroke(1.dp, if (active) accentColor else playerInk.copy(alpha = 0.10f))
                     ) {
                         Text(
                             text = preset,
@@ -3797,7 +3986,7 @@ private fun QuickDevicesSheet(
                     ) {
                         Icon(icon, contentDescription = null, tint = if (isSelected) accentColor else com.example.ui.theme.Mx.ink)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(dev.name, color = com.example.ui.theme.Mx.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(dev.name, color = com.example.ui.theme.Mx.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee())
                             Text(dev.kind?.label ?: "Audio output", style = MaterialTheme.typography.bodySmall, color = com.example.ui.theme.Mx.mist)
                         }
                         if (isSelected) {

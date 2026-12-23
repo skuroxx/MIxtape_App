@@ -58,9 +58,14 @@ data class SavedPlaylist(
     val description: String = "",
     val thumbnailUrl: String = "",
     val source: String = "",
+    /** The playlist's id on [source] (YouTube list id, Spotify id): what makes a second import update this one. Blank for older copies. */
+    val sourceId: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val tracks: List<SavedTrack>
 )
+
+/** [refreshed] is true when an existing playlist was updated in place instead of a new one being added. */
+data class ImportSave(val playlist: SavedPlaylist, val refreshed: Boolean)
 
 /**
  * The user's imported playlists, kept in a small JSON file in app storage (separate from the Room database, so
@@ -99,20 +104,58 @@ class PlaylistStore(context: Context) {
         }
     }
 
-    /** Adds the playlist (newest first). Importing the same title again replaces the old copy. */
-    suspend fun save(result: ImportedPlaylistResult): SavedPlaylist {
-        val saved = SavedPlaylist(
-            title = result.title.ifBlank { "Imported playlist" },
-            description = result.description,
-            thumbnailUrl = result.thumbnailUrl.ifBlank { result.tracks.firstOrNull()?.thumbnailUrl.orEmpty() },
-            source = result.source,
-            tracks = result.tracks.map { it.toSavedTrack() }
-        )
+    /**
+     * Adds an imported playlist (newest first). Importing the same playlist again (see [PlaylistIdentity]) refreshes the
+     * saved one in place and keeps its id and creation date, so nothing that points at it breaks; a different
+     * playlist that happens to share the title is added next to it, never merged. Each song appears once.
+     */
+    suspend fun saveImport(result: ImportedPlaylistResult): ImportSave {
+        val title = result.title.ifBlank { "Imported playlist" }
+        val tracks = result.tracks.map { it.toSavedTrack() }.distinctBy { it.videoId }
+        var refreshed = false
+        lateinit var saved: SavedPlaylist
         _playlists.update { old ->
-            listOf(saved) + old.filterNot { it.title.equals(saved.title, ignoreCase = true) && it.source == saved.source }
+            // update { } can run again if another change lands first: decide from the list this attempt sees
+            val match = old.firstOrNull {
+                PlaylistIdentity.isSameImport(it.source, it.sourceId, it.title, result.source, result.sourceId, title)
+            }
+            refreshed = match != null
+            saved = SavedPlaylist(
+                id = match?.id ?: UUID.randomUUID().toString(),
+                title = title,
+                description = result.description,
+                thumbnailUrl = result.thumbnailUrl.ifBlank { tracks.firstOrNull()?.thumbnailUrl.orEmpty() },
+                source = result.source,
+                sourceId = result.sourceId.ifBlank { match?.sourceId.orEmpty() },
+                createdAt = match?.createdAt ?: System.currentTimeMillis(),
+                tracks = tracks
+            )
+            listOf(saved) + old.filterNot { it.id == match?.id }
         }
         persist()
-        return saved
+        return ImportSave(saved, refreshed)
+    }
+
+    suspend fun save(result: ImportedPlaylistResult): SavedPlaylist = saveImport(result).playlist
+
+    /**
+     * Puts a playlist from a backup back with its own id and dates. Returns false (and changes nothing) when it is
+     * already here: the same id, or the same title with exactly the same songs (a copy restored by an older version
+     * got a new id). Restoring the same backup twice therefore adds nothing the second time.
+     */
+    suspend fun restore(playlist: SavedPlaylist): Boolean {
+        var added = false
+        val restored = playlist.copy(tracks = playlist.tracks.distinctBy { it.videoId })
+        val ids = restored.tracks.map { it.videoId }.toSet()
+        _playlists.update { old ->
+            val present = old.any {
+                PlaylistIdentity.isAlreadyPresent(it.id, it.title, it.tracks.map { t -> t.videoId }.toSet(), restored.id, restored.title, ids)
+            }
+            added = !present
+            if (present) old else old + restored
+        }
+        if (added) persist()
+        return added
     }
 
     /** Creates a new user playlist and persists it to app storage (newest first). */

@@ -1,5 +1,7 @@
 package com.example.lyrics.ui
 
+import com.example.ui.theme.playerInk
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
@@ -136,7 +138,7 @@ fun SyncedLyricsPane(
     playbackRate: Float = 1f,
     useBoldFonts: Boolean = true,
     accentColor: Color = Color(0xFFFF0000),
-    flowColor: Color = Color.White,
+    flowColor: Color = playerInk,
     onSeek: ((Long) -> Unit)? = null,
     selectionMode: Boolean = false,
     selectedIndices: Set<Int> = emptySet(),
@@ -423,8 +425,12 @@ fun SyncedLyricsPane(
     }
 
     val lastStates = remember(lyrics) { arrayOfNulls<List<LyricsEngine.LineRenderState>>(1) }
-    val renderStates = remember(lyrics, currentTimeSec) {
-        engine.computeState(lyrics, currentTimeSec, lastStates[0]).also { lastStates[0] = it }
+    // Nothing in this pane's own composition reads the clock: each line watches its own entry below, so a frame only
+    // recomposes the line(s) being sung instead of the whole list.
+    val renderStates = remember(lyrics) {
+        derivedStateOf {
+            engine.computeState(lyrics, currentTimeSec, lastStates[0]).also { lastStates[0] = it }
+        }
     }
 
     val latestOnUserScroll by rememberUpdatedState(onUserScroll)
@@ -487,18 +493,22 @@ fun SyncedLyricsPane(
         verticalArrangement = Arrangement.spacedBy((fontDp * 0.1f).dp)
     ) {
         itemsIndexed(
-            items = renderStates,
-            key = { i, state -> "${i}_${state.line.t}_${state.line.kind}" },
-            contentType = { _, state -> if (state.line.kind == "break") "break" else "lyric" }
-        ) { lineIndex, lineState ->
+            items = lyrics.lines,
+            key = { i, line -> "${i}_${line.t}_${line.kind}" },
+            contentType = { _, line -> if (line.kind == "break") "break" else "lyric" }
+        ) { lineIndex, line ->
+            // idle lines get the same instance back from the engine, so they are skipped
+            val lineState by remember(renderStates, lineIndex) {
+                derivedStateOf { renderStates.value[lineIndex.coerceAtMost(renderStates.value.lastIndex)] }
+            }
             val startShare: () -> Unit = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 userScrollHoldUntil = 0L
                 onLongPressLine?.invoke(lineIndex)
             }
             val longPress: (() -> Unit)? =
-                if (!selectionMode && onLongPressLine != null && lineState.line.kind != "break" &&
-                    lineState.line.text.isNotBlank()
+                if (!selectionMode && onLongPressLine != null && line.kind != "break" &&
+                    line.text.isNotBlank()
                 ) startShare else null
             val seekTo: () -> Unit = {
                 if (selectionMode) {
@@ -506,15 +516,15 @@ fun SyncedLyricsPane(
                 } else {
                     userScrollHoldUntil = 0L
                     // Move the clock and the list now instead of waiting for the player's position round trip.
-                    syncClock.seekTo(lineState.line.t)
+                    syncClock.seekTo(line.t)
                     currentTimeSec = syncClock.currentTime()
-                    lastObservedPosMs = ((lineState.line.t * 1000f).toLong() - timeOffsetMs).coerceAtLeast(0L)
+                    lastObservedPosMs = ((line.t * 1000f).toLong() - timeOffsetMs).coerceAtLeast(0L)
                     smoothSeekSnapPending = true
-                    onSeek?.invoke((lineState.line.t * 1000f).toLong().coerceAtLeast(0L))
+                    onSeek?.invoke((line.t * 1000f).toLong().coerceAtLeast(0L))
                 }
             }
             val flowSlot = flow.slot(lineIndex)
-            if (lineState.line.kind == "break") {
+            if (line.kind == "break") {
                 InstrumentalBreakDots(
                     progress = lineState.breakProgress,
                     isActive = lineState.isActive,
@@ -551,6 +561,20 @@ fun SyncedLyricsPane(
     }
 }
 
+private class BlurCache {
+    private var radius = 0
+    private var cached: androidx.compose.ui.graphics.RenderEffect? = null
+
+    fun effect(px: Float): androidx.compose.ui.graphics.RenderEffect? {
+        val next = px.roundToInt()
+        if (next != radius) {
+            radius = next
+            cached = if (next > 0) BlurEffect(next.toFloat(), next.toFloat(), TileMode.Decal) else null
+        }
+        return cached
+    }
+}
+
 @Composable
 private fun LyricLine(
     lineState: LyricsEngine.LineRenderState,
@@ -563,7 +587,7 @@ private fun LyricLine(
     selectionMode: Boolean = false,
     selected: Boolean = false,
     accentColor: Color = Color(0xFFFF0000),
-    flowColor: Color = Color.White,
+    flowColor: Color = playerInk,
     animation: Int = 0,
     translation: String = "",
     blurPerLine: Float = 0.55f,
@@ -633,18 +657,18 @@ private fun LyricLine(
     )
     // Only the currently active flowing line takes the chosen lyrics color; past, future, and unsung words stay crisp white.
     val activeTint by animateColorAsState(
-        targetValue = if (active && !selectionMode) flowColor else Color.White,
+        targetValue = if (active && !selectionMode) flowColor else playerInk,
         animationSpec = tween(if (active) 160 else colorDur),
         label = "line_flow_tint"
     )
     val on = activeTint.copy(alpha = onAlpha)
-    val off = Color.White.copy(alpha = offAlpha)
+    val off = playerInk.copy(alpha = offAlpha)
 
     // While picking lines every line becomes a soft card; the picked ones light up (like the reference video).
     val highlight by animateColorAsState(
         targetValue = when {
-            selected -> Color.White.copy(alpha = 0.22f)
-            selectionMode -> Color.White.copy(alpha = 0.07f)
+            selected -> playerInk.copy(alpha = 0.22f)
+            selectionMode -> playerInk.copy(alpha = 0.07f)
             else -> Color.Transparent
         },
         animationSpec = tween(220),
@@ -653,6 +677,10 @@ private fun LyricLine(
     val weight = if (useBoldFonts) FontWeight.ExtraBold else FontWeight.Bold
     val fontSize = fontDp.sp
     val bgSize = (fontDp * 0.62f).sp
+
+    // A new BlurEffect object makes the GPU blur the line again. The layer block below re-runs on every frame of the
+    // scroll cascade, so keep one effect per whole-pixel radius and hand the same instance back.
+    val blurCache = remember { BlurCache() }
 
     Box(
         modifier = modifier,
@@ -664,7 +692,7 @@ private fun LyricLine(
                 // Apply blur via renderEffect inside ONE permanent graphicsLayer so toggling blur never recreates a RenderNode.
                 .graphicsLayer {
                     val blurPx = if (blurSupported) blurDp.value * density else 0f
-                    renderEffect = if (blurPx > 0.5f) BlurEffect(blurPx, blurPx, TileMode.Decal) else null
+                    renderEffect = blurCache.effect(blurPx)
                     clip = false
                     scaleX = scale
                     scaleY = scale
@@ -706,7 +734,7 @@ private fun LyricLine(
                 Text(
                     text = translation,
                     style = lyricTextStyle(translation, (fontDp * 0.5f).sp, FontWeight.SemiBold, tracking = 0f),
-                    color = Color.White.copy(alpha = if (active) 0.78f else 0.5f),
+                    color = playerInk.copy(alpha = if (active) 0.78f else 0.5f),
                     textAlign = if (right) TextAlign.End else TextAlign.Start,
                     modifier = Modifier.padding(top = (fontDp * 0.06f).dp)
                 )
@@ -754,8 +782,8 @@ private fun LyricLine(
                                     wordStates = lineState.bgWordStates.getOrElse(i) { emptyList() },
                                     isDuetRight = right,
                                     fontSize = bgSize,
-                                    onColor = Color.White.copy(alpha = 0.92f),
-                                    offColor = Color.White.copy(alpha = 0.42f),
+                                    onColor = playerInk.copy(alpha = 0.92f),
+                                    offColor = playerInk.copy(alpha = 0.42f),
                                     fontWeight = FontWeight.SemiBold,
                                     tracking = 0f,
                                     animation = animation,
@@ -765,7 +793,7 @@ private fun LyricLine(
                                 Text(
                                     text = bg.text,
                                     style = lyricTextStyle(bg.text, bgSize, FontWeight.SemiBold, tracking = 0f),
-                                    color = Color.White.copy(alpha = 0.72f),
+                                    color = playerInk.copy(alpha = 0.72f),
                                     textAlign = if (right) TextAlign.End else TextAlign.Start
                                 )
                             }
@@ -832,7 +860,7 @@ private fun PlainLyricsList(
             Text(
                 text = text,
                 style = lyricTextStyle(text, fontDp.sp, weight),
-                color = if (selectionMode && !picked) Color.White.copy(alpha = 0.78f) else Color.White,
+                color = if (selectionMode && !picked) playerInk.copy(alpha = 0.78f) else playerInk,
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(

@@ -5,7 +5,6 @@ import com.example.data.model.BrowseItemType
 import com.example.data.model.TrackItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -16,7 +15,9 @@ data class ImportedPlaylistResult(
     val description: String = "",
     val thumbnailUrl: String = "",
     val tracks: List<TrackItem>,
-    val source: String
+    val source: String,
+    /** The playlist's id on [source] (blank if unknown): importing it again updates the saved copy. */
+    val sourceId: String = ""
 )
 
 class PlaylistImportService(
@@ -55,8 +56,9 @@ class PlaylistImportService(
                 title = detail.title,
                 description = detail.description,
                 thumbnailUrl = detail.thumbnailUrl,
-                tracks = detail.tracks,
-                source = "YouTube Music"
+                tracks = detail.tracks.distinctBy { it.videoId },
+                source = "YouTube Music",
+                sourceId = browseId.removePrefix("VL")
             )
         }
     }
@@ -139,17 +141,20 @@ class PlaylistImportService(
             }
         }
 
-        if (resolvedTracks.isEmpty()) {
+        // two entries can resolve to the same YouTube Music song: keep it once
+        val uniqueTracks = resolvedTracks.distinctBy { it.videoId }
+        if (uniqueTracks.isEmpty()) {
             return Result.failure(IllegalStateException("Couldn't find matching songs for this playlist."))
         }
 
         return Result.success(
             ImportedPlaylistResult(
                 title = playlistTitle,
-                description = "Imported from Spotify (${resolvedTracks.size} tracks)",
-                thumbnailUrl = resolvedTracks.firstOrNull()?.thumbnailUrl.orEmpty(),
-                tracks = resolvedTracks,
-                source = "Spotify"
+                description = "Imported from Spotify (${uniqueTracks.size} tracks)",
+                thumbnailUrl = uniqueTracks.firstOrNull()?.thumbnailUrl.orEmpty(),
+                tracks = uniqueTracks,
+                source = "Spotify",
+                sourceId = playlistId
             )
         )
     }
