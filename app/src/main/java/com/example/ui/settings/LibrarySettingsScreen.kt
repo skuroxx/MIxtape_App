@@ -336,17 +336,17 @@ fun LibrarySettingsScreen(
 
             // One row per cache, each with its size and a confirmation. The last row clears all of them.
             val cacheRows = listOf(
-                Triple(com.example.cache.AppCaches.Category.PLAYER, "Player cache", "Pre-buffered audio. The song playing and the next one are kept."),
-                Triple(com.example.cache.AppCaches.Category.CANVAS, "Canvas cache", "Canvas and animated-artwork videos, and remembered canvas lookups."),
-                Triple(com.example.cache.AppCaches.Category.THUMBNAILS, "Thumbnail cache", "Cached album artwork."),
-                Triple(com.example.cache.AppCaches.Category.TEMP, "Everything above and temporary files", "Downloads and playlists are kept.")
+                Triple(com.example.cache.AppCaches.Category.PLAYER, "Clear Player cache", "Pre-buffered audio. The song playing and the next one are kept."),
+                Triple(com.example.cache.AppCaches.Category.CANVAS, "Clear Canvas cache", "Canvas and animated-artwork videos, and remembered canvas lookups."),
+                Triple(com.example.cache.AppCaches.Category.THUMBNAILS, "Clear Thumbnail cache", "Cached album artwork."),
+                Triple(com.example.cache.AppCaches.Category.TEMP, "Clear Everything above and temporary files", "Downloads and playlists are kept.")
             )
             cacheRows.forEach { (category, label, blurb) ->
                 item(key = "clear_cache_${category.name}") {
                     val isAll = category == com.example.cache.AppCaches.Category.TEMP
                     val size = if (isAll) cacheSizes.values.sum() else (cacheSizes[category] ?: 0L)
                     SettingRow(
-                        title = "Clear $label",
+                        title = label,
                         description = "$blurb Used: ${com.example.cache.AppCaches.formatMb(size)}.",
                         leadingIcon = Icons.Default.CleaningServices,
                         onClick = { pendingCacheClear = category },
