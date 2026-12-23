@@ -44,6 +44,7 @@ jobs:
     runs-on: ${{ vars.USE_BLACKSMITH == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     env:
       DISCORD_APPLICATION_ID: ${{ vars.DISCORD_APPLICATION_ID }}
+      DISCORD_SDK_REPO_TOKEN: ${{ secrets.DISCORD_SDK_REPO_TOKEN }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,16 +52,16 @@ jobs:
           fetch-depth: 1
 
       - name: Checkout private Discord SDK
-        if: ${{ vars.DISCORD_SDK_REPOSITORY != '' && secrets.DISCORD_SDK_REPO_TOKEN != '' }}
+        if: ${{ vars.DISCORD_SDK_REPOSITORY != '' && env.DISCORD_SDK_REPO_TOKEN != '' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.DISCORD_SDK_REPOSITORY }}
           ref: ${{ vars.DISCORD_SDK_REF }}
-          token: ${{ secrets.DISCORD_SDK_REPO_TOKEN }}
+          token: ${{ env.DISCORD_SDK_REPO_TOKEN }}
           path: private-discord-sdk
 
       - name: Install and verify Discord SDK
-        if: ${{ vars.DISCORD_SDK_REPOSITORY != '' && secrets.DISCORD_SDK_REPO_TOKEN != '' }}
+        if: ${{ vars.DISCORD_SDK_REPOSITORY != '' && env.DISCORD_SDK_REPO_TOKEN != '' }}
         env:
           SDK_SHA256: ${{ vars.DISCORD_SDK_SHA256 }}
         run: |
@@ -116,6 +117,7 @@ jobs:
     env:
       SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
       DISCORD_APPLICATION_ID: ${{ vars.DISCORD_APPLICATION_ID }}
+      DISCORD_SDK_REPO_TOKEN: ${{ secrets.DISCORD_SDK_REPO_TOKEN }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,16 +125,16 @@ jobs:
           fetch-depth: 1
 
       - name: Checkout private Discord SDK
-        if: ${{ vars.DISCORD_SDK_REPOSITORY != '' && secrets.DISCORD_SDK_REPO_TOKEN != '' }}
+        if: ${{ vars.DISCORD_SDK_REPOSITORY != '' && env.DISCORD_SDK_REPO_TOKEN != '' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.DISCORD_SDK_REPOSITORY }}
           ref: ${{ vars.DISCORD_SDK_REF }}
-          token: ${{ secrets.DISCORD_SDK_REPO_TOKEN }}
+          token: ${{ env.DISCORD_SDK_REPO_TOKEN }}
           path: private-discord-sdk
 
       - name: Install and verify Discord SDK
-        if: ${{ vars.DISCORD_SDK_REPOSITORY != '' && secrets.DISCORD_SDK_REPO_TOKEN != '' }}
+        if: ${{ vars.DISCORD_SDK_REPOSITORY != '' && env.DISCORD_SDK_REPO_TOKEN != '' }}
         env:
           SDK_SHA256: ${{ vars.DISCORD_SDK_SHA256 }}
         run: |
