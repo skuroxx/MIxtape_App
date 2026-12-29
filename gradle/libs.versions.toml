@@ -1,5 +1,5 @@
 [versions]
-agp = "9.5.2"
+agp = "9.5.3"
 androidNdk = "28.2.13676358"
 coreKtx = "1.18.0"
 junit = "4.13.2"
