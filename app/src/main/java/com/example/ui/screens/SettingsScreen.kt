@@ -67,6 +67,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -420,6 +421,10 @@ private fun ProfileCard(
     onClick: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(Unit) { com.example.ui.components.AvatarPreferences.ensureLoaded(context) }
+    val selectedAvatarId by com.example.ui.components.AvatarPreferences.selectedAvatarId.collectAsState()
+    val selectedBorderId by com.example.ui.components.AvatarPreferences.selectedBorderId.collectAsState()
+    var showAvatarPicker by remember { mutableStateOf(false) }
     val avatarFile = remember { java.io.File(context.filesDir, "profile_avatar.jpg") }
     var avatarStamp by remember { mutableStateOf(if (avatarFile.exists()) avatarFile.lastModified() else 0L) }
     val pfpPicker = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -430,6 +435,8 @@ private fun ProfileCard(
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     avatarFile.outputStream().use { output -> input.copyTo(output) }
                 }
+                // Clear any custom Mixtape avatar so the chosen gallery photo shows immediately
+                com.example.ui.components.AvatarPreferences.selectAvatar(context, null)
                 avatarStamp = System.currentTimeMillis()
             }
         }
@@ -444,6 +451,7 @@ private fun ProfileCard(
     val scheme = MaterialTheme.colorScheme
     val circle = androidx.compose.foundation.shape.CircleShape
     val hasPhoto = avatarStamp > 0L && avatarFile.exists()
+    val hasCustomAvatar = !selectedAvatarId.isNullOrBlank()
     val pop = remember { androidx.compose.animation.core.Animatable(0.6f) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         pop.animateTo(
@@ -460,31 +468,45 @@ private fun ProfileCard(
         FallingProfileIcons(Modifier.matchParentSize())
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
+                com.example.ui.components.MixtapeBorderFrame(
+                    borderId = selectedBorderId,
+                    shape = circle,
+                    borderWidth = 3.5.dp,
                     modifier = Modifier.graphicsLayer {
                         // the photo pops in once, then sits still so it is easy to tap
                         scaleX = pop.value
                         scaleY = pop.value
-                    }.size(80.dp).clip(circle).background(scheme.primary).clickable { pickPhoto() },
-                    contentAlignment = Alignment.Center
+                    }.size(80.dp).clickable { showAvatarPicker = true }
                 ) {
-                    if (hasPhoto) {
-                        coil.compose.AsyncImage(
-                            model = coil.request.ImageRequest.Builder(context)
-                                .data(avatarFile)
-                                .memoryCacheKey("pfp_$avatarStamp")
-                                .diskCacheKey("pfp_$avatarStamp")
-                                .build(),
-                            contentDescription = "Profile photo",
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Text(
-                            text = name.firstOrNull()?.uppercase() ?: "L",
-                            color = scheme.onPrimary,
-                            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold)
-                        )
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(scheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val chosen = selectedAvatarId
+                        if (!chosen.isNullOrBlank()) {
+                            com.example.ui.components.MixtapeAvatarView(
+                                avatarId = chosen,
+                                animated = true,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (hasPhoto) {
+                            coil.compose.AsyncImage(
+                                model = coil.request.ImageRequest.Builder(context)
+                                    .data(avatarFile)
+                                    .memoryCacheKey("pfp_$avatarStamp")
+                                    .diskCacheKey("pfp_$avatarStamp")
+                                    .build(),
+                                contentDescription = "Profile photo",
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = name.firstOrNull()?.uppercase() ?: "L",
+                                color = scheme.onPrimary,
+                                style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold)
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.width(16.dp))
@@ -502,18 +524,45 @@ private fun ProfileCard(
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 androidx.compose.material3.Button(onClick = onClick, modifier = Modifier.weight(1f)) { Text("Edit name") }
-                androidx.compose.material3.FilledTonalButton(onClick = { pickPhoto() }, modifier = Modifier.weight(1f)) {
-                    Text(if (hasPhoto) "Change photo" else "Add photo")
+                androidx.compose.material3.FilledTonalButton(onClick = { showAvatarPicker = true }, modifier = Modifier.weight(1f)) {
+                    Text(if (hasCustomAvatar) "Change avatar" else "Avatars")
                 }
             }
-            if (hasPhoto) {
-                androidx.compose.material3.TextButton(
-                    onClick = { if (avatarFile.delete()) avatarStamp = 0L },
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                ) { Text("Remove photo") }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                androidx.compose.material3.TextButton(onClick = { pickPhoto() }) {
+                    Text(if (hasPhoto && !hasCustomAvatar) "Change photo" else "Use gallery photo")
+                }
+                if (hasPhoto || hasCustomAvatar) {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            if (hasCustomAvatar) com.example.ui.components.AvatarPreferences.selectAvatar(context, null)
+                            if (avatarFile.exists() && avatarFile.delete()) avatarStamp = 0L
+                        }
+                    ) { Text("Reset") }
+                }
             }
         }
         }
+    }
+
+    if (showAvatarPicker) {
+        com.example.ui.components.AvatarUpdateDialog(
+            currentAvatarId = selectedAvatarId,
+            currentBorderId = selectedBorderId,
+            isPromo = false,
+            onSelectAvatar = { id ->
+                com.example.ui.components.AvatarPreferences.selectAvatar(context, id)
+                showAvatarPicker = false
+            },
+            onSelectBorder = { borderId ->
+                com.example.ui.components.AvatarPreferences.selectBorder(context, borderId)
+            },
+            onDismiss = { showAvatarPicker = false }
+        )
     }
 }
 

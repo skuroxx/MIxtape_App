@@ -284,7 +284,7 @@ internal fun PlayerControlsBlock(
         ) {
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (showInlineLyrics) {
-            QuickLyricsPanel(playbackState.lyricsState, onToggleLyrics) {
+            QuickLyricsPanel(playbackState.lyricsState) {
                 InlineKaraokeLyricBar(
                     lyricsState = playbackState.lyricsState,
                     positionMs = playbackState.positionMs,
@@ -591,6 +591,10 @@ internal fun SeekBarAndTimeSection(
         currentPosMs()
     }
     val m3Ui = com.example.ui.theme.LocalMaterial3Ui.current
+    // A new pick for each song; stays put while that song plays
+    val festiveIcon = remember(trackId) {
+        listOf(R.drawable.ic_xmas_sleigh, R.drawable.ic_xmas_reindeer, R.drawable.ic_xmas_santa_hat).random()
+    }
 
     Column(
         modifier = Modifier
@@ -624,6 +628,7 @@ internal fun SeekBarAndTimeSection(
             activeColor = if (m3Ui) MaterialTheme.colorScheme.primary else tint,
             inactiveColor = if (m3Ui) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else playerInk.copy(alpha = 0.14f),
             restingThumbRadius = 0.dp,
+            thumbIcon = androidx.compose.ui.res.painterResource(festiveIcon),
             enabled = hasDuration,
             valueDescription = if (hasDuration) "${TrackMetadataFormatter.formatDurationMs(shownPositionMs)} of ${TrackMetadataFormatter.formatDurationMs(durationMs)}" else null,
             onCancel = {

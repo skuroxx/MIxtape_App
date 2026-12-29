@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -224,35 +225,48 @@ fun UserInitialButton(name: String, onClick: () -> Unit, modifier: Modifier = Mo
     else androidx.compose.ui.graphics.lerp(ring, Color.Black, 0.55f)
     // the picture chosen in Settings; its timestamp in the cache key makes a new pick show at once
     val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(Unit) { AvatarPreferences.ensureLoaded(context) }
+    val selectedAvatarId by AvatarPreferences.selectedAvatarId.collectAsState()
+    val selectedBorderId by AvatarPreferences.selectedBorderId.collectAsState()
     val avatarFile = java.io.File(context.filesDir, "profile_avatar.jpg")
     val avatarStamp = avatarFile.lastModified() // 0 when there is no picture
-    Box(
+    MixtapeBorderFrame(
+        borderId = selectedBorderId,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        borderWidth = 2.5.dp,
         modifier = modifier
             .size(46.dp)
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
-            .background(container)
             .combinedClickable(
                 onClick = onClick,
                 onDoubleClick = openCinematic
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = n.first().uppercase(),
-            color = onContainer,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold)
-        )
-        if (avatarStamp > 0L) {
-            coil.compose.AsyncImage(
-                model = coil.request.ImageRequest.Builder(context)
-                    .data(avatarFile)
-                    .memoryCacheKey("pfp_$avatarStamp")
-                    .diskCacheKey("pfp_$avatarStamp")
-                    .build(),
-                contentDescription = "Profile picture",
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                modifier = Modifier.matchParentSize()
             )
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(container),
+            contentAlignment = Alignment.Center
+        ) {
+            val chosen = selectedAvatarId
+            if (!chosen.isNullOrBlank()) {
+                MixtapeAvatarView(avatarId = chosen, animated = true, modifier = Modifier.matchParentSize())
+            } else {
+                Text(
+                    text = n.first().uppercase(),
+                    color = onContainer,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold)
+                )
+                if (avatarStamp > 0L) {
+                    coil.compose.AsyncImage(
+                        model = coil.request.ImageRequest.Builder(context)
+                            .data(avatarFile)
+                            .memoryCacheKey("pfp_$avatarStamp")
+                            .diskCacheKey("pfp_$avatarStamp")
+                            .build(),
+                        contentDescription = "Profile picture",
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
+            }
         }
     }
 }

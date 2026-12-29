@@ -50,8 +50,8 @@ android {
     buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
     buildConfigField("String", "INSTALL_COUNTER_URL", "\"$installCounterUrl\"")
     targetSdk = 37
-    versionCode = 11
-    versionName = "1.7.0"
+    versionCode = 12
+    versionName = "1.7.1"
 
     externalNativeBuild {
       cmake {

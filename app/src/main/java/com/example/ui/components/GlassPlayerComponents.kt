@@ -50,6 +50,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.PI
 import kotlin.math.sin
@@ -172,7 +173,9 @@ fun YtSeekBar(
     /** Radius of a small round handle that stays visible at rest (0 = none, the YT Music look). */
     restingThumbRadius: androidx.compose.ui.unit.Dp = 0.dp,
     /** Where the crossfade into the next song begins (0..1). Drawn as a cut in the bar; null = no cut. */
-    cutFraction: Float? = null
+    cutFraction: Float? = null,
+    /** Small picture that rides beside the handle; null = none. */
+    thumbIcon: androidx.compose.ui.graphics.painter.Painter? = null
 ) {
     val isResumed = rememberIsResumed()
     val effectiveWaveAnimating = wavy && waveAnimating && !dragging && isResumed
@@ -309,6 +312,19 @@ fun YtSeekBar(
                 drawRoundRect(activeColor, Offset(0f, y), Size(activeW, h), corner)
                 if (thumbRadius > 0.dp) {
                     drawCircle(activeColor, thumbRadius.toPx(), Offset(activeW, size.height / 2f))
+                }
+            }
+        }
+        if (thumbIcon != null) {
+            // a second canvas: the bar's offscreen layer would clip the part of the picture above the touch area
+            Canvas(Modifier.fillMaxWidth().height(SEEK_TOUCH_HEIGHT)) {
+                val x = size.width * (latestFractionProvider?.invoke() ?: latestStaticFraction).coerceIn(0f, 1f)
+                val side = 24.dp.toPx()
+                val gap = 4.dp.toPx()
+                // ahead of the dot; near the end of the bar it moves behind it so it stays on screen
+                val left = if (x + gap + side <= size.width) x + gap else x - gap - side
+                translate(left, size.height / 2f - side - 1.dp.toPx()) {
+                    with(thumbIcon) { draw(Size(side, side)) }
                 }
             }
         }

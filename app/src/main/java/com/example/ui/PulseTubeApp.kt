@@ -1555,6 +1555,34 @@ fun PulseTubeApp(
                     onDismiss = { updateManager.dismissPopup(activePopupRelease.versionName) }
                 )
             }
+
+            // One-time M3 animated & static JP/CN avatar update pop-up
+            val avatarCtx = androidx.compose.ui.platform.LocalContext.current
+            LaunchedEffect(Unit) { com.example.ui.components.AvatarPreferences.ensureLoaded(avatarCtx) }
+            val currentAvatarId by com.example.ui.components.AvatarPreferences.selectedAvatarId.collectAsStateWithLifecycle()
+            val currentBorderId by com.example.ui.components.AvatarPreferences.selectedBorderId.collectAsStateWithLifecycle()
+            var showAvatarPromo by remember {
+                mutableStateOf(!com.example.ui.components.AvatarPreferences.hasSeenPromo(avatarCtx))
+            }
+            if (showAvatarPromo && entryModeToShow == null && activePopupRelease == null && !showStartupRationale && userSettings.hasAskedForName) {
+                com.example.ui.components.AvatarUpdateDialog(
+                    currentAvatarId = currentAvatarId,
+                    currentBorderId = currentBorderId,
+                    isPromo = true,
+                    onSelectAvatar = { id ->
+                        com.example.ui.components.AvatarPreferences.selectAvatar(avatarCtx, id)
+                        com.example.ui.components.AvatarPreferences.markPromoSeen(avatarCtx)
+                        showAvatarPromo = false
+                    },
+                    onSelectBorder = { borderId ->
+                        com.example.ui.components.AvatarPreferences.selectBorder(avatarCtx, borderId)
+                    },
+                    onDismiss = {
+                        com.example.ui.components.AvatarPreferences.markPromoSeen(avatarCtx)
+                        showAvatarPromo = false
+                    }
+                )
+            }
         }
     }
     } // end LocalOnOpenCinematicMode

@@ -746,21 +746,22 @@ fun LibraryScreen(
         @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
         androidx.compose.material3.ModalBottomSheet(
             onDismissRequest = { selectedAlbumName = null },
+            // one stop only: no half-open position to drag through on the way up
+            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = com.example.ui.theme.Mx.slab,
             contentColor = com.example.ui.theme.Mx.ink,
             shape = com.example.ui.theme.MxShape.sheet,
             dragHandle = { com.example.ui.theme.MxSheetHandle() }
         ) {
             androidx.compose.runtime.CompositionLocalProvider(com.example.ui.theme.LocalMaterial3Ui provides true) {
-            Column(
+            // lazy: only the rows on screen are built while the sheet slides
+            androidx.compose.foundation.lazy.LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    // long albums must scroll, or the songs past the screen cannot be reached
-                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 24.dp)
+                    .navigationBarsPadding(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)
             ) {
+                item {
                 Text(
                     text = albumName,
                     style = MaterialTheme.typography.titleLarge,
@@ -769,7 +770,9 @@ fun LibraryScreen(
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                 )
                 Spacer(Modifier.height(10.dp))
-                albumTracks.forEachIndexed { idx, track ->
+                }
+                items(albumTracks.size) { idx ->
+                    val track = albumTracks[idx]
                     TrackRowItem(
                         track = track,
                         isCurrentTrack = playbackState.currentTrack?.videoId == track.videoId,
