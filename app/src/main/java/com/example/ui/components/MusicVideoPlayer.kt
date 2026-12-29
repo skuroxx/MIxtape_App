@@ -196,10 +196,15 @@ fun MusicVideoPlayer(
             if (now - lastSeekAtMs < 900L) return
             val dur = player.duration
             if (dur > 0L && targetMs in 0L..dur) {
-                val drift = abs(player.currentPosition - targetMs)
-                if (drift > 450L) {
+                val behind = targetMs - player.currentPosition
+                if (abs(behind) > 1_500L) {
                     lastSeekAtMs = now
+                    player.setPlaybackSpeed(1f)
                     player.seekTo(targetMs)
+                } else {
+                    // small drift: the muted video runs a touch faster or slower until it catches up, with no jump
+                    val speed = if (abs(behind) < 120L) 1f else (1f + behind / 4_000f).coerceIn(0.92f, 1.08f)
+                    if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)
                 }
             }
         }
@@ -289,50 +294,65 @@ fun MusicVideoStage(
             onVideoAspectChanged = onVideoAspectChanged
         )
         androidx.compose.animation.AnimatedVisibility(
-            visible = controlsVisible,
+            visible = fullscreen && controlsVisible,
             enter = androidx.compose.animation.fadeIn(tween(200)),
             exit = androidx.compose.animation.fadeOut(tween(300)),
             modifier = Modifier.align(androidx.compose.ui.Alignment.TopEnd)
         ) {
-            androidx.compose.foundation.layout.Row(
-                modifier = Modifier.padding(10.dp),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            MusicVideoControls(quality, onQualityChange, fullscreen, onToggleFullscreen, Modifier.padding(10.dp)) { menuOpen = it }
+        }
+    }
+}
+
+/** Picture size and full screen: over the video in full screen, in the solid bar under it otherwise. */
+@Composable
+fun MusicVideoControls(
+    quality: String,
+    onQualityChange: (String) -> Unit,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    modifier: Modifier = Modifier,
+    onMenuChange: (Boolean) -> Unit = {}
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    fun setMenu(open: Boolean) { menuOpen = open; onMenuChange(open) }
+    androidx.compose.foundation.layout.Row(
+        modifier = modifier,
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+    ) {
+        Box {
+            androidx.compose.material3.FilledTonalButton(
+                onClick = { setMenu(true) },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)
             ) {
-                Box {
-                    androidx.compose.material3.FilledTonalButton(
-                        onClick = { menuOpen = true },
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)
-                    ) {
-                        androidx.compose.material3.Icon(
-                            androidx.compose.material.icons.Icons.Rounded.HighQuality, null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
-                        androidx.compose.material3.Text(quality)
-                    }
-                    androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        VIDEO_QUALITIES.forEach { (label, _) ->
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { androidx.compose.material3.Text(label) },
-                                onClick = { onQualityChange(label); menuOpen = false },
-                                trailingIcon = {
-                                    if (label == quality) androidx.compose.material3.Icon(
-                                        androidx.compose.material.icons.Icons.Rounded.Check, null
-                                    )
-                                }
+                androidx.compose.material3.Icon(
+                    androidx.compose.material.icons.Icons.Rounded.HighQuality, null,
+                    modifier = Modifier.size(18.dp)
+                )
+                androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
+                androidx.compose.material3.Text(quality)
+            }
+            androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { setMenu(false) }) {
+                VIDEO_QUALITIES.forEach { (label, _) ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { androidx.compose.material3.Text(label) },
+                        onClick = { onQualityChange(label); setMenu(false) },
+                        trailingIcon = {
+                            if (label == quality) androidx.compose.material3.Icon(
+                                androidx.compose.material.icons.Icons.Rounded.Check, null
                             )
                         }
-                    }
-                }
-                androidx.compose.material3.FilledTonalIconButton(onClick = onToggleFullscreen) {
-                    androidx.compose.material3.Icon(
-                        if (fullscreen) androidx.compose.material.icons.Icons.Rounded.FullscreenExit
-                        else androidx.compose.material.icons.Icons.Rounded.Fullscreen,
-                        if (fullscreen) "Exit full screen" else "Full screen"
                     )
                 }
             }
+        }
+        androidx.compose.material3.FilledTonalIconButton(onClick = onToggleFullscreen) {
+            androidx.compose.material3.Icon(
+                if (fullscreen) androidx.compose.material.icons.Icons.Rounded.FullscreenExit
+                else androidx.compose.material.icons.Icons.Rounded.Fullscreen,
+                if (fullscreen) "Exit full screen" else "Full screen"
+            )
         }
     }
 }

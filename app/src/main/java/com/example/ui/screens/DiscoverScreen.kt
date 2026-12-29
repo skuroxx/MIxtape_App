@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import kotlinx.coroutines.launch
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.Sensors
 import com.example.ui.components.mxMarquee
 import androidx.compose.foundation.basicMarquee
@@ -10,6 +15,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -137,7 +143,7 @@ private val UsefulShelfKeywords = listOf("top pick", "for you", "mixed", "listen
  * Colour transitions are isolated to `drawBehind` via [LocalAlbumColorState] so scrolling and
  * track changes never trigger full-screen recompositions.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DiscoverScreen(
     homeState: UiState<List<HomeShelf>>,
@@ -185,10 +191,6 @@ fun DiscoverScreen(
 ) {
     var sheetTrack by remember { mutableStateOf<TrackItem?>(null) }
     val appContextForHome = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    var signInPromptDismissed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    // read here, not inside the LazyColumn block (that block is not composable)
-    val ytSession = remember { com.example.account.YouTubeAccountSession.get(appContextForHome) }
-    val ytState by ytSession.state.collectAsState()
     // Daily Mix opened like a playlist (tap a mix card)
     var openMixTitle by remember { mutableStateOf<String?>(null) }
     val currentId = playbackState.currentTrack?.videoId
@@ -320,7 +322,7 @@ fun DiscoverScreen(
         state = pullState,
         modifier = Modifier.fillMaxSize(),
         indicator = {
-            PullToRefreshDefaults.Indicator(
+            PullToRefreshDefaults.LoadingIndicator(
                 state = pullState,
                 isRefreshing = isPullRefreshing,
                 modifier = Modifier
@@ -350,7 +352,7 @@ fun DiscoverScreen(
 
             item(key = "chips", contentType = "chips") {
                 // computed once per list, not on every recomposition of the chip row
-                val chipFilters = remember(moodFilters) { moodFilters.filter { it.query.isNotBlank() } }
+                val chipFilters = moodFilters
                 MoodChips(
                     filters = chipFilters,
                     selected = selectedMood,
@@ -480,20 +482,10 @@ fun DiscoverScreen(
                         }
                     }
 
-                    // Personalisation prompt: without a YouTube sign-in the picks are generic, so say so on Home itself.
-                    if (!ytState.signedIn && !signInPromptDismissed) {
-                        item(key = "sign_in_prompt", contentType = "sign_in_prompt") {
-                            SignInForMixesCard(
-                                onSignIn = onOpenSettings,
-                                onDismiss = { signInPromptDismissed = true }
-                            )
-                        }
-                    }
-
                     // Discovery: Daily Mixes (attached on frame 2+ so above-the-fold renders cleanly in frame 1)
                     if (renderStage >= 1 && dailyMixes.isNotEmpty()) {
                         item(key = "daily_mixes", contentType = "daily_mixes") {
-                          Column(Modifier.scrollReveal(discoverListState, "daily_mixes")) {
+                          Column(Modifier.scrollReveal(discoverListState, "daily_mixes").homePanel()) {
                             DiscoverSectionHeader(
                                 title = "Made for you",
                                 subtitle = "Mixes built from what you play and like"
@@ -518,7 +510,7 @@ fun DiscoverScreen(
                     if (renderStage >= 1) {
                         becauseRows.forEachIndexed { index, (seed, shelf) ->
                             item(key = "because_${index}_${seed.videoId}", contentType = "shelf") {
-                                Column(Modifier.scrollReveal(discoverListState, "because_$index")) {
+                                Column(Modifier.scrollReveal(discoverListState, "because_$index").homePanel()) {
                                     DiscoverSectionHeader(title = shelf.title, subtitle = shelf.subtitle)
                                     CoverShelf(
                                         shelf = shelf,
@@ -539,7 +531,7 @@ fun DiscoverScreen(
                     // New releases: album artwork is the whole point, so it is a plain cover shelf
                     if (renderStage >= 1 && newReleasesShelf != null) {
                         item(key = "new_releases", contentType = "shelf") {
-                            Column(Modifier.scrollReveal(discoverListState, "new_releases")) {
+                            Column(Modifier.scrollReveal(discoverListState, "new_releases").homePanel()) {
                                 DiscoverSectionHeader(title = "New releases", subtitle = newReleasesShelf.subtitle)
                                 CoverShelf(
                                     shelf = newReleasesShelf,
@@ -563,7 +555,7 @@ fun DiscoverScreen(
                     // Artists: round portraits of the artists you listen to, plus artists the feed suggests
                     if (renderStage >= 1 && homeArtists.size >= 3) {
                         item(key = "home_artists", contentType = "home_artists") {
-                            Column(Modifier.scrollReveal(discoverListState, "home_artists")) {
+                            Column(Modifier.scrollReveal(discoverListState, "home_artists").homePanel()) {
                                 DiscoverSectionHeader(title = "Your favourite artists")
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = MxSpace.gutter),
@@ -592,7 +584,7 @@ fun DiscoverScreen(
                     if (quickShelf != null && quickSongs.isNotEmpty()) {
                         val songs = quickSongs
                         item(key = "quick_picks", contentType = "quick_picks") {
-                            Column(Modifier.scrollReveal(discoverListState, "quick_picks")) {
+                            Column(Modifier.scrollReveal(discoverListState, "quick_picks").homePanel()) {
                                 DiscoverSectionHeader(
                                     title = "Recommended tracks",
                                     subtitle = "Picked from your listening",
@@ -613,7 +605,7 @@ fun DiscoverScreen(
                     // Trending: big poster cards with the artwork filling the card
                     if (trendingShelf != null) {
                         item(key = "trending_posters", contentType = "trending_posters") {
-                            Column(Modifier.scrollReveal(discoverListState, "trending_posters")) {
+                            Column(Modifier.scrollReveal(discoverListState, "trending_posters").homePanel()) {
                                 DiscoverSectionHeader(title = trendingShelf.title.ifBlank { "Trending now" }, subtitle = trendingShelf.subtitle)
                                 val posterQueue = remember(trendingShelf) {
                                     trendingShelf.items.filter { it.type == BrowseItemType.SONG }.map { it.toTrackItem() }
@@ -658,7 +650,7 @@ fun DiscoverScreen(
                     // Discovery: a few personal shelves only (see MAX_HOME_SHELVES), no endless scroll
                     otherShelves.forEach { shelf ->
                         item(key = "shelf_${shelf.title}", contentType = "shelf") {
-                          Column(Modifier.scrollReveal(discoverListState, "shelf_${shelf.title}")) {
+                          Column(Modifier.scrollReveal(discoverListState, "shelf_${shelf.title}").homePanel()) {
                             val songShelf = shelf.items.isNotEmpty() && shelf.items.all { it.type == BrowseItemType.SONG }
                             DiscoverSectionHeader(
                                 title = shelf.title,
@@ -822,23 +814,86 @@ private fun FeedHeader(
     }
 }
 
+/** Segmented mood bar: one pill slides between chips, stretching and squashing on the way. */
 @Composable
 private fun MoodChips(
     filters: List<MoodFilter>,
     selected: MoodFilter,
     onSelect: (MoodFilter) -> Unit
 ) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = MxSpace.gutter, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        itemsIndexed(filters, key = { idx, filter -> "${filter.label}_$idx" }, contentType = { _, _ -> "DiscoverScreen_620" }) { _, filter ->
-            GlassMoodChip(
-                label = filter.label,
-                selected = filter.label == selected.label,
-                onClick = { onSelect(filter) },
-                modifier = Modifier.testTag("mood_chip_${filter.label.lowercase()}")
+    // chip label -> (left, right) inside the row, filled in at placement
+    val bounds = remember { androidx.compose.runtime.mutableStateMapOf<String, Pair<Float, Float>>() }
+    val left = remember { androidx.compose.animation.core.Animatable(0f) }
+    val right = remember { androidx.compose.animation.core.Animatable(0f) }
+    val target = bounds[selected.label]
+    androidx.compose.runtime.LaunchedEffect(target) {
+        val (l, r) = target ?: return@LaunchedEffect
+        if (right.value == 0f) {
+            left.snapTo(l)
+            right.snapTo(r)
+        } else {
+            // the leading edge is stiffer than the trailing one, which gives the stretch
+            val forward = l > left.value
+            fun edge(leading: Boolean) = androidx.compose.animation.core.spring<Float>(
+                dampingRatio = if (leading) 0.72f else 0.82f,
+                stiffness = if (leading) 650f else 220f
             )
+            kotlinx.coroutines.coroutineScope {
+                launch { left.animateTo(l, edge(!forward)) }
+                launch { right.animateTo(r, edge(forward)) }
+            }
+        }
+    }
+    val pill = MaterialTheme.colorScheme.primaryContainer
+    Box(
+        Modifier
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(4.dp)
+    ) {
+        Row(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .drawBehind {
+                    val width = right.value - left.value
+                    val (l, r) = target ?: return@drawBehind
+                    // wider than its chip = flatter (squash)
+                    val stretch = (width / (r - l) - 1f).coerceIn(0f, 1f)
+                    val height = size.height * (1f - 0.28f * stretch)
+                    drawRoundRect(
+                        color = pill,
+                        topLeft = androidx.compose.ui.geometry.Offset(left.value, (size.height - height) / 2f),
+                        size = androidx.compose.ui.geometry.Size(width, height),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(height / 2f)
+                    )
+                }
+        ) {
+            filters.forEach { filter ->
+                val isSelected = filter.label == selected.label
+                Box(
+                    Modifier
+                        .onPlaced { c ->
+                            val x = c.positionInParent().x
+                            bounds[filter.label] = x to x + c.size.width
+                        }
+                        .testTag("mood_chip_${filter.label.lowercase()}")
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(50))
+                        .semantics { this.selected = isSelected }
+                        .clickable { onSelect(filter) }
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = filter.label,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }
@@ -973,6 +1028,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.moodSection(
 // Sections
 // ---------------------------------------------------------------------------------------------
 
+/** Edge-to-edge panel behind one Home section. */
+@Composable
+// Home shelves sit directly on the active theme background (pure AMOLED black / Dark / Light) with no grey box.
+private fun Modifier.homePanel(): Modifier = this
+    .padding(vertical = 2.dp)
+
 @Composable
 private fun DiscoverSectionHeader(
     title: String,
@@ -1011,13 +1072,14 @@ private fun DiscoverSectionHeader(
     }
 }
 
-/** "Play All": a quiet outlined glass pill (reference look), not a coloured fill. */
+/** "Play All": solid Material 3 pill button. */
 @Composable
 private fun GlassPlayAllPill(onClick: () -> Unit) {
     Row(
         modifier = Modifier
-            .height(40.dp)
-            .glassControl(CircleShape)
+            .height(38.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1025,15 +1087,16 @@ private fun GlassPlayAllPill(onClick: () -> Unit) {
         Icon(
             imageVector = Icons.Filled.PlayArrow,
             contentDescription = null,
-            tint = Mx.mist,
-            modifier = Modifier.size(20.dp)
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(18.dp)
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
         Text(
             text = stringResource(R.string.action_play_all),
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium, fontSize = 15.sp),
-            color = Mx.mist,
-            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp),
+            color = MaterialTheme.colorScheme.onPrimary,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
@@ -1058,37 +1121,6 @@ private fun GlassSquareButton(
             contentDescription = contentDescription,
             tint = Mx.ink,
             modifier = Modifier.size(26.dp)
-        )
-    }
-}
-
-/** Mood chip as glass: a hairline pill, brighter when selected. */
-@Composable
-private fun GlassMoodChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .height(46.dp)
-            .clip(CircleShape)
-            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .semantics { this.selected = selected }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                fontSize = 17.sp
-            ),
-            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
@@ -1126,16 +1158,15 @@ private fun FeaturedContinueCard(
     val (mainTitle, subTitle) = remember(track.title) { splitParenthetical(track.title) }
     val artUrl = rememberCanonicalArtUrl(track)
     val context = androidx.compose.ui.platform.LocalContext.current
-    // Dark text on light covers (as in the design), white text on dark covers.
-    var lightArt by remember(artUrl) { mutableStateOf(false) }
     // Ask for the large cover; if the host does not have that size, fall back to the listed one.
     var heroUrl by remember(artUrl) { mutableStateOf(com.example.data.model.ArtworkRegistry.hdFromUrl(artUrl, 1200)) }
     // theme surface, not a fixed dark grey: the header below the art uses theme text, unreadable on dark in light mode
     val panel = Mx.slab
-    val ink = if (lightArt) Color(0xFF151517) else Color.White
+    val ink = MaterialTheme.colorScheme.onBackground
     val soft = ink.copy(alpha = 0.68f)
 
-    Box(Modifier.padding(horizontal = MxSpace.gutter).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(panel)) {
+    val bg = MaterialTheme.colorScheme.background
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(3.dp)).background(panel)) {
     // The cover fills the whole box.
     coil.compose.AsyncImage(
         model = remember(heroUrl) {
@@ -1145,16 +1176,7 @@ private fun FeaturedContinueCard(
         contentDescription = track.title,
         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
         // lifted so the middle of the cover shows behind the title; the blurred layer below fills the gap at the bottom
-        modifier = Modifier.matchParentSize().graphicsLayer { translationY = -size.width * 0.16f },
-        onSuccess = { state ->
-            val bmp = (state.result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-            if (bmp != null) {
-                val small = android.graphics.Bitmap.createScaledBitmap(bmp, 8, 8, true)
-                var total = 0f
-                for (x in 0 until 8) for (y in 1 until 6) total += android.graphics.Color.luminance(small.getPixel(x, y))
-                lightArt = total / 40f > 0.45f
-            }
-        }
+        modifier = Modifier.matchParentSize().graphicsLayer { translationY = -size.width * 0.16f }
     )
     // Behind the lower half it turns soft (a tiny decode blurs on every Android version, plus a real blur on 12+) ...
     coil.compose.AsyncImage(
@@ -1172,17 +1194,31 @@ private fun FeaturedContinueCard(
             }
             .blur(28.dp)
     )
-    // ... under a light wash of the theme colour, so the song titles stay readable.
+    // ... smoothly melting all the way into the pure active background (AMOLED / Dark / Light) at the bottom.
     Box(
         Modifier.matchParentSize().background(
             androidx.compose.ui.graphics.Brush.verticalGradient(
-                0.22f to Color.Transparent, 0.42f to panel.copy(alpha = 0.62f), 1f to panel.copy(alpha = 0.82f)
+                0.22f to Color.Transparent,
+                0.44f to panel.copy(alpha = 0.56f),
+                0.76f to bg.copy(alpha = 0.72f),
+                0.92f to bg.copy(alpha = 0.96f),
+                1f to bg
+            )
+        )
+    )
+    // The top edge melts into the page too, the same way the bottom does.
+    Box(
+        Modifier.matchParentSize().background(
+            androidx.compose.ui.graphics.Brush.verticalGradient(
+                0f to bg,
+                0.08f to bg.copy(alpha = 0.72f),
+                0.24f to Color.Transparent
             )
         )
     )
     Column(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(170.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.4f)).pressScale(pressedScale = 0.98f, onClick = onPlay)) {
-            Column(Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 18.dp, end = 92.dp)) {
+        Box(Modifier.fillMaxWidth().height(240.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.4f)).pressScale(pressedScale = 0.98f, onClick = onPlay)) {
+            Column(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 14.dp, end = 92.dp)) {
                 Text(
                     text = when {
                         isCurrent && isPlaying -> "NOW PLAYING"
@@ -1212,15 +1248,29 @@ private fun FeaturedContinueCard(
                     Text(displayArtists(track.artist), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp), color = soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee())
                 }
             }
-            Box(
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 38.dp, end = 14.dp)
-                    .size(58.dp).clip(CircleShape).background(Color(0xFF17171D)),
-                contentAlignment = Alignment.Center
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(bottom = 18.dp, end = 14.dp)
+                    .size(52.dp)
             ) {
-                if (isCurrent && isPlaying) {
-                    Box(Modifier.size(20.dp)) { AnimatedEqualizerBars(isPlaying = true, barColor = Color.White) }
-                } else {
-                    Icon(Icons.Filled.PlayArrow, "Play ${track.title}", tint = Color.White, modifier = Modifier.size(30.dp))
+                Box(contentAlignment = Alignment.Center) {
+                    if (isCurrent && isPlaying) {
+                        Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                            AnimatedEqualizerBars(isPlaying = true, barColor = MaterialTheme.colorScheme.onPrimary)
+                        }
+                    } else {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            "Play ${track.title}",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(28.dp).graphicsLayer { translationX = 1.5.dp.toPx() }
+                        )
+                    }
                 }
             }
         }
@@ -1234,38 +1284,6 @@ private fun FeaturedContinueCard(
             RecentStrip(recents, currentId, onPlayRecent, onLongPressRecent)
         }
     }
-    }
-}
-
-/** One quiet card on Home: signing in with a YouTube account is what turns the generic picks into personal mixes. */
-@Composable
-private fun SignInForMixesCard(onSignIn: () -> Unit, onDismiss: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .padding(horizontal = MxSpace.gutter, vertical = 6.dp)
-            .fillMaxWidth()
-            .background(Mx.slab, MxShape.slab)
-            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Sign in for personalised mixes",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = Mx.ink,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Connect your YouTube account to get picks based on what you actually listen to.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Mx.mist,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        androidx.compose.material3.TextButton(onClick = onSignIn) { Text("Sign in", color = Mx.ink) }
-        androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Later", color = Mx.ink) }
     }
 }
 
@@ -1292,7 +1310,7 @@ private fun RecentStrip(
                     url = rememberCanonicalArtUrl(track),
                     contentDescription = track.title,
                     modifier = Modifier.size(110.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(3.dp),
                     decodeSizePx = 320
                 )
                 Spacer(Modifier.height(10.dp))
@@ -1340,8 +1358,7 @@ private fun QuickPicks(
             Column(
                 modifier = Modifier
                     .width(pageWidth)
-                    .clip(MxShape.hero).background(Mx.slab)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
             ) {
                 val rows = pages[page]
                 rows.forEachIndexed { rowIndex, track ->
@@ -1384,19 +1401,19 @@ private fun SongRow(
             .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.size(54.dp)) {
+        Box(modifier = Modifier.size(56.dp)) {
             ArtworkImage(
                 url = rememberCanonicalArtUrl(track),
                 contentDescription = track.title,
                 modifier = Modifier.fillMaxSize(),
-                shape = MxShape.cover,
+                shape = RoundedCornerShape(3.dp),
                 decodeSizePx = 220
             )
             if (isCurrent) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(MxShape.cover)
+                        .clip(RoundedCornerShape(3.dp))
                         .background(Color.Black.copy(alpha = 0.52f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1421,20 +1438,6 @@ private fun SongRow(
                 color = Mx.mist,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
-            )
-        }
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .glassControl(CircleShape)
-                .clickable(onClick = onPlay),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Filled.PlayArrow,
-                contentDescription = null,
-                tint = Mx.mist,
-                modifier = Modifier.size(22.dp)
             )
         }
         IconButton(onClick = onMore, modifier = Modifier.size(36.dp)) {
@@ -1464,7 +1467,7 @@ private fun CoverShelf(
             BrowseShelfCard(
                 card = card,
                 isPlayingThis = card.type == BrowseItemType.SONG && currentId == card.id && isPlaying,
-                cardWidth = 140.dp,
+                cardWidth = 162.dp,
                 onClick = { onCardClick(card) },
                 onLongClick = if (card.type == BrowseItemType.SONG) ({ onSongLongPress(card) }) else null
             )
@@ -1664,7 +1667,7 @@ private fun TrendingPosterCard(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?
 ) {
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(3.dp)
     val art = remember(card.thumbnailUrl) {
         com.example.audio.TrackMetadataFormatter.upscaleArtworkUrl(card.thumbnailUrl, 720) ?: card.thumbnailUrl
     }

@@ -154,6 +154,8 @@ class MainActivity : ComponentActivity() {
                         com.example.ui.theme.LocalSolidMaterial provides (!settings.iosTranslucentMaterial || settings.lightweightEffects || isMaterial3Ui),
                         com.example.ui.theme.LocalFloatingDock provides (settings.floatingDockNavigation && !isMaterial3Ui),
                         com.example.ui.theme.LocalSquircleMiniPlayer provides settings.miniPlayerSquircle,
+                        com.example.ui.theme.LocalMiniEdgeArt provides settings.miniPlayerEdgeArt,
+                        com.example.ui.theme.LocalMiniSeekStyle provides com.example.data.model.MiniSeekStyle.from(settings.miniSeekStyle),
                         com.example.ui.theme.LocalTactileHaptics provides settings.tactileHapticsEnabled,
                         com.example.ui.theme.LocalMaterial3Ui provides isMaterial3Ui,
                         com.example.ui.theme.LocalLyricsTextStyle provides settings.lyricsTextStyle,

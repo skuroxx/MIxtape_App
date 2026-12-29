@@ -37,7 +37,9 @@ import kotlin.coroutines.resumeWithException
 class CanvasArtworkResolver(
     private val providers: List<CanvasProvider>,
     private val cache: CanvasCache,
-    private val perProviderTimeoutMs: Long = 6_000
+    private val perProviderTimeoutMs: Long = 6_000,
+    /** Keeps answers found with Spotify apart from those found without it, so signing in looks the song up again. */
+    private val modeSuffix: () -> String = { "" }
 ) {
     /**
      * Songs whose lookup failed (HTTP 400 for a song without a canvas, timeouts, ...) are not asked again for a while.
@@ -48,18 +50,20 @@ class CanvasArtworkResolver(
     private val inflightLock = Mutex()
     private val inflight = HashMap<String, CompletableDeferred<Result<CanvasArtwork?>>>()
 
+    private fun keyFor(query: CanvasQuery) = MetadataNormalizer.key(query) + modeSuffix()
+
     suspend fun resolve(track: TrackItem): Result<CanvasArtwork?> = resolve(track.toCanvasQuery())
 
     /** The remembered video for [query] could not be played: forget it so the next visit looks it up again. */
     suspend fun forget(query: CanvasQuery) {
-        val key = MetadataNormalizer.key(query)
+        val key = keyFor(query)
         recentFailureUntil.remove(key)
         cache.remove(key)
     }
 
     /** Success(null) means "no motion artwork for this song". Failure only for unexpected errors; callers may ignore it. */
     suspend fun resolve(query: CanvasQuery): Result<CanvasArtwork?> {
-        val key = MetadataNormalizer.key(query)
+        val key = keyFor(query)
         // A stale video (old, or flagged for re-check after a source change) is the fallback if the network lookup fails,
         // which is what keeps motion artwork working offline.
         var stale: CanvasArtwork? = null
@@ -129,14 +133,14 @@ class CanvasArtworkResolver(
                 // A better source that merely timed out must not be locked out for a week: the same song would then
                 // show a different loop depending on which request happened to answer in time. Store the fallback
                 // as "stale" so the next visit asks the preferred source again; a clean answer is stored as fresh.
-                if (higherPriorityFailed) cache.putProvisional(key, candidate.artwork) else cache.put(key, candidate.artwork)
+                if (higherPriorityFailed || keyFor(query) != key) cache.putProvisional(key, candidate.artwork) else cache.put(key, candidate.artwork)
                 calls.forEach { it.second.cancel() }   // lower-priority lookups are no longer needed
                 return@coroutineScope candidate.artwork
             }
             SafeLog.d(TAG, "${provider.name} result rejected: metadata mismatch")
         }
         // Only remember "none" when every provider actually answered; network errors must not poison the cache.
-        if (allProvidersAnswered) {
+        if (allProvidersAnswered && keyFor(query) == key) {
             cache.put(key, null)
         } else {
             if (recentFailureUntil.size > 500) recentFailureUntil.clear()

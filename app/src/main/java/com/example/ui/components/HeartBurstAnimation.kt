@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -157,19 +157,30 @@ internal fun computeHeroCenterHeartState(progress: Float): Pair<Float, Float> {
 }
 
 private fun buildHeartPath(path: Path, cx: Float, cy: Float, halfSize: Float) {
+    // Plump, balanced Material 3 style heart with full rounded lobes and a soft bottom tip.
     path.reset()
     val w = halfSize
     val h = halfSize
-    path.moveTo(cx, cy + h * 0.85f)
+    path.moveTo(cx, cy + h * 0.88f)
     path.cubicTo(
-        cx - w * 1.25f, cy + h * 0.10f,
-        cx - w * 1.10f, cy - h * 0.95f,
-        cx, cy - h * 0.32f
+        cx - w * 1.18f, cy + h * 0.22f,
+        cx - w * 1.24f, cy - h * 0.68f,
+        cx - w * 0.56f, cy - h * 0.84f
     )
     path.cubicTo(
-        cx + w * 1.10f, cy - h * 0.95f,
-        cx + w * 1.25f, cy + h * 0.10f,
-        cx, cy + h * 0.85f
+        cx - w * 0.24f, cy - h * 0.92f,
+        cx - w * 0.04f, cy - h * 0.72f,
+        cx, cy - h * 0.50f
+    )
+    path.cubicTo(
+        cx + w * 0.04f, cy - h * 0.72f,
+        cx + w * 0.24f, cy - h * 0.92f,
+        cx + w * 0.56f, cy - h * 0.84f
+    )
+    path.cubicTo(
+        cx + w * 1.24f, cy - h * 0.68f,
+        cx + w * 1.18f, cy + h * 0.22f,
+        cx, cy + h * 0.88f
     )
     path.close()
 }
@@ -235,40 +246,38 @@ fun LikeHeartButton(
         contentAlignment = Alignment.Center
     ) {
         if (burstProgress.value > 0f) {
-            // matchParentSize: the burst draws past the button without ever resizing it. A sized canvas (53 dp in a
-            // 48 dp button) made the title row grow for 600 ms, so the classic cover moved up and back down.
+            // matchParentSize: draws past button bounds without resizing layout.
+            // Clean M3 burst: soft tonal ring + 8 symmetric radial spark dots.
             Canvas(modifier = Modifier.matchParentSize()) {
-                val d = (iconSize * 1.9f).toPx()
-                translate((size.width - d) / 2f, (size.height - d) / 2f) {
                 val p = burstProgress.value
-                val haloAlpha = (1f - p).coerceIn(0f, 1f) * 0.55f
-                val haloRadius = (d * 0.24f) + (d * 0.38f * p)
+                val eased = FastOutSlowInEasing.transform(p)
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val maxR = (iconSize * 1.12f).toPx()
+
+                // Expanding crisp ring
+                val ringAlpha = (1f - p).coerceIn(0f, 1f) * 0.55f
+                val ringRadius = (iconSize * 0.35f).toPx() + (maxR - (iconSize * 0.35f).toPx()) * eased
                 drawCircle(
-                    color = likedTint.copy(alpha = haloAlpha),
-                    radius = haloRadius,
-                    center = Offset(d / 2f, d / 2f),
-                    style = Stroke(width = 2.dp.toPx() * (1f - p * 0.6f))
+                    color = likedTint.copy(alpha = ringAlpha),
+                    radius = ringRadius,
+                    center = center,
+                    style = Stroke(width = 2.dp.toPx() * (1f - p * 0.7f))
                 )
 
-                val risePx = 56.dp.toPx()
-                val spreadPx = 42.dp.toPx()
-                HeartBurstDefaults.MiniSeeds.forEach { seed ->
-                    val particle = computeFlyingHeartParticleState(
-                        globalProgress = p,
-                        seed = seed,
-                        containerWidthPx = d,
-                        containerHeightPx = d,
-                        densityScale = density,
-                        riseDistancePx = risePx * seed.riseFraction,
-                        spreadWidthPx = spreadPx
-                    ) ?: return@forEach
-                    val color = burstHeartColor(likedTint, seed.colorMix)
-                        .copy(alpha = particle.alpha)
-                    rotate(degrees = particle.rotationDeg, pivot = Offset(particle.xPx, particle.yPx)) {
-                        buildHeartPath(reusablePath, particle.xPx, particle.yPx, particle.sizePx * 0.5f)
-                        drawPath(reusablePath, color = color)
-                    }
-                }
+                // 8 symmetric radial M3 dot sparks
+                val dotAlpha = if (p < 0.25f) p / 0.25f else (1f - (p - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                val dotBaseR = (iconSize * 0.52f).toPx()
+                val dotDist = dotBaseR + (maxR * 0.62f) * eased
+                val dotSize = 2.6.dp.toPx() * (1f - p * 0.55f)
+                for (i in 0 until 8) {
+                    val angle = (i * (PI / 4.0) - PI / 2.0).toFloat()
+                    val dist = if (i % 2 == 0) dotDist else dotDist * 0.84f
+                    val color = burstHeartColor(likedTint, i / 8f).copy(alpha = dotAlpha * 0.9f)
+                    drawCircle(
+                        color = color,
+                        radius = if (i % 2 == 0) dotSize else dotSize * 0.78f,
+                        center = Offset(center.x + cos(angle) * dist, center.y + sin(angle) * dist)
+                    )
                 }
             }
         }
@@ -277,14 +286,13 @@ fun LikeHeartButton(
             onClick = {
                 if (!isLiked) {
                     localBurstCount++
-                    // one small tick when a like lands; unliking stays silent
                     haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                 }
                 onClick()
             }
         ) {
             Icon(
-                imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 contentDescription = contentDescription,
                 tint = if (isLiked) likedTint else unlikedTint,
                 modifier = Modifier
@@ -330,7 +338,7 @@ fun HeroLikeHeartsOverlay(
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 1280, easing = LinearEasing)
+            animationSpec = tween(durationMillis = 880, easing = LinearEasing)
         )
         progress.snapTo(0f)
     }
@@ -343,67 +351,56 @@ fun HeroLikeHeartsOverlay(
         val m3Scale = if (p < 0.72f) maxOf(baseScale, heroSpringScale.value) else baseScale
         if (heroAlpha > 0.01f) {
             val centerPt = Offset(size.width * 0.5f, size.height * 0.44f)
-            val ringProgress = (p / 0.62f).coerceIn(0f, 1f)
+            val ringProgress = (p / 0.68f).coerceIn(0f, 1f)
+            val ringEased = FastOutSlowInEasing.transform(ringProgress)
 
-            val scallopRadius = 62.dp.toPx() * m3Scale
+            // Soft 12-lobe M3 Expressive cookie backdrop
+            val scallopRadius = 58.dp.toPx() * m3Scale
             buildExpressiveScallopPath(
                 path = scallopPath,
                 cx = centerPt.x,
                 cy = centerPt.y,
                 meanR = scallopRadius,
-                lobes = 9f,
-                depth = 0.12f * (1f - p * 0.45f),
-                rotRad = p * 1.4f
+                lobes = 12f,
+                depth = 0.06f * (1f - p * 0.4f),
+                rotRad = p * 0.8f
             )
             drawPath(
                 path = scallopPath,
-                color = lerp(Color(0xFFFF3B6B), accentColor, 0.35f).copy(alpha = heroAlpha * 0.24f)
-            )
-            drawPath(
-                path = scallopPath,
-                color = Color(0xFFFF6B8B).copy(alpha = (1f - ringProgress) * 0.48f),
-                style = Stroke(
-                    width = (3f * (1f - ringProgress * 0.45f)).dp.toPx(),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
+                color = lerp(Color(0xFFFF3B6B), accentColor, 0.30f).copy(alpha = heroAlpha * 0.22f)
             )
 
-            val sparkProgress = (p / 0.65f).coerceIn(0f, 1f)
-            val sparkAlpha = (1f - sparkProgress) * heroAlpha * 0.9f
+            // Clean expanding M3 pulse ring
+            drawCircle(
+                color = lerp(Color(0xFFFF3B6B), accentColor, 0.25f).copy(alpha = (1f - ringProgress) * 0.52f),
+                radius = 44.dp.toPx() + 56.dp.toPx() * ringEased,
+                center = centerPt,
+                style = Stroke(width = (3.dp.toPx() * (1f - ringProgress * 0.6f)).coerceAtLeast(0.8f))
+            )
+
+            // 8 symmetric 4-point M3 sparkles radiating cleanly outward
+            val sparkProgress = (p / 0.72f).coerceIn(0f, 1f)
+            val sparkAlpha = (1f - sparkProgress) * heroAlpha * 0.92f
             if (sparkAlpha > 0.02f) {
-                val sparkAngles = floatArrayOf(-0.6f, 0.55f, 2.35f, 3.65f)
-                val sparkDist = 52.dp.toPx() + 44.dp.toPx() * FastOutSlowInEasing.transform(sparkProgress)
-                sparkAngles.forEachIndexed { idx, ang ->
-                    val r = 7.dp.toPx() * (1f - sparkProgress * 0.35f) * if (idx % 2 == 0) 1f else 0.75f
-                    val sx = centerPt.x + sparkDist * cos(ang)
-                    val sy = centerPt.y + sparkDist * sin(ang)
+                val sparkEased = FastOutSlowInEasing.transform(sparkProgress)
+                for (idx in 0 until 8) {
+                    val ang = (idx * (PI / 4.0) - PI / 2.0).toFloat()
+                    val dist = (if (idx % 2 == 0) 56.dp else 48.dp).toPx() + 42.dp.toPx() * sparkEased
+                    val r = (if (idx % 2 == 0) 6.5.dp else 4.5.dp).toPx() * (1f - sparkProgress * 0.38f)
+                    val sx = centerPt.x + dist * cos(ang)
+                    val sy = centerPt.y + dist * sin(ang)
                     buildExpressiveSparklePath(sparklePath, sx, sy, r)
-                    drawPath(sparklePath, color = burstHeartColor(accentColor, idx / 4f).copy(alpha = sparkAlpha))
+                    drawPath(sparklePath, color = burstHeartColor(accentColor, idx / 8f).copy(alpha = sparkAlpha))
                 }
             }
 
+            // Plump rounded M3 center heart
             val halfHero = 38.dp.toPx() * m3Scale
             buildHeartPath(heartPath, centerPt.x, centerPt.y, halfHero)
             drawPath(
                 path = heartPath,
-                color = lerp(Color(0xFFFF2D55), accentColor, 0.25f).copy(alpha = heroAlpha * 0.94f)
+                color = lerp(Color(0xFFFF2D55), accentColor, 0.20f).copy(alpha = heroAlpha * 0.96f)
             )
-        }
-
-        HeartBurstDefaults.HeroSeeds.forEach { seed ->
-            val particle = computeFlyingHeartParticleState(
-                globalProgress = p,
-                seed = seed,
-                containerWidthPx = size.width,
-                containerHeightPx = size.height,
-                densityScale = density
-            ) ?: return@forEach
-            val color = burstHeartColor(accentColor, seed.colorMix).copy(alpha = particle.alpha * 0.94f)
-            rotate(degrees = particle.rotationDeg, pivot = Offset(particle.xPx, particle.yPx)) {
-                buildHeartPath(heartPath, particle.xPx, particle.yPx, particle.sizePx * 0.5f)
-                drawPath(path = heartPath, color = color)
-            }
         }
     }
 }

@@ -48,8 +48,8 @@ import java.util.concurrent.TimeUnit
 @UnstableApi
 object AudioCache {
     private val maxBytes: Long get() = PlaybackTuning.cacheLimitBytes
-    internal const val DEFAULT_WARM_BYTES = 512L * 1024L
-    internal const val PROGRESSIVE_WARM_BYTES = 1024L * 1024L
+    internal const val DEFAULT_WARM_BYTES = 1024L * 1024L
+    internal const val PROGRESSIVE_WARM_BYTES = 2048L * 1024L
     private const val STREAM_INDEX_PREFS = "mixtape_audio_stream_index"
     private const val STREAM_INDEX_KEY = "entries_v1"
     private const val MAX_STREAM_INDEX = 200
@@ -843,6 +843,7 @@ object AudioCache {
         stream: ResolvedAudioStream,
         dashMpdXml: String? = null
     ) {
+        PlaybackDiagnostics.streamSources[videoId] = if (stream.clientName == "JioSaavn") "JioSaavn" else "YouTube"
         if (videoId.isBlank() || !stream.mediaStreamUrl.startsWith("http", ignoreCase = true)) return
         val cacheKey = canonicalKeyForStream(videoId, stream)
         val entry = PersistedStreamEntry(

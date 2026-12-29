@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Restore
@@ -139,6 +140,8 @@ fun SoundEqSettingsScreen(
                 }
             }
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Original quality",
                     description = if (settings.soundOriginalQuality) "On: temporarily bypassing processing. Nothing saved is changed."
@@ -147,6 +150,49 @@ fun SoundEqSettingsScreen(
                     checked = settings.soundOriginalQuality,
                     onCheckedChange = { update(latest.copy(soundOriginalQuality = it)) }
                 )
+            }
+                    SettingSlot {
+                SettingDropdownRow(
+                    title = "Tone Boost",
+                    description = "Brighter treble or more bass: off, crisp, punch or heavy",
+                    leadingIcon = Icons.Default.GraphicEq,
+                    enabled = !direct,
+                    disabledReason = "Turn off " + BypassModes.labels(modes) + " first.",
+                    options = com.example.audio.eq.BassPunch.entries,
+                    selected = com.example.audio.eq.BassPunch.from(settings.soundBassPunch),
+                    optionLabel = { it.label },
+                    optionSubtitle = { it.blurb },
+                    onSelect = { update(latest.copy(soundBassPunch = it.name)) }
+                )
+            }
+                    SettingSlot {
+                SettingSwitchRow(
+                    title = "Studio Clarity",
+                    description = "Less low-mid mud, with a little more presence, air and depth",
+                    leadingIcon = Icons.Default.GraphicEq,
+                    enabled = !direct,
+                    disabledReason = "Turn off " + BypassModes.labels(modes) + " first.",
+                    checked = settings.soundStudioClarity,
+                    onCheckedChange = { update(latest.copy(soundStudioClarity = it)) }
+                )
+            }
+                    if (settings.soundStudioClarity) SettingSlot {
+                        val strengths = listOf("Gentle" to 0.5f, "Standard" to 1f, "Strong" to 1.6f)
+                        val current = strengths.firstOrNull { it.second == settings.soundClarityStrength } ?: strengths[1]
+                        SettingDropdownRow(
+                            title = "Clarity strength",
+                            description = "Strong may play slightly quieter, to leave room for the boost",
+                            leadingIcon = Icons.Default.GraphicEq,
+                            enabled = !direct,
+                            disabledReason = "Turn off " + BypassModes.labels(modes) + " first.",
+                            options = strengths,
+                            selected = current,
+                            optionLabel = { it.first },
+                            optionSubtitle = { "${it.second}x the standard curve" },
+                            onSelect = { update(latest.copy(soundClarityStrength = it.second)) }
+                        )
+                    }
+                }
             }
             item {
                 Text(
@@ -171,6 +217,8 @@ fun SoundEqSettingsScreen(
             // ------------------------------------------------------------------ output device
             item { SettingCategoryHeader(title = "Output device") }
             item {
+                SettingGroup {
+                    SettingSlot {
                 val outputs = route.connected.filter { it.selectable && it.key.isNotBlank() }.distinctBy { it.key }
                 val byKey = outputs.associateBy { it.key }
                 val options = listOf("") + outputs.map { it.key }
@@ -194,7 +242,7 @@ fun SoundEqSettingsScreen(
                     onSelect = { update(latest.copy(preferredOutputKey = it)) }
                 )
             }
-            item {
+                    SettingSlot {
                 SettingRow(
                     title = "Connect a device",
                     description = "Pair a Bluetooth speaker or headphones in Android's settings; it shows up above once connected",
@@ -209,10 +257,39 @@ fun SoundEqSettingsScreen(
                     }
                 )
             }
+                }
+            }
+
+            // ------------------------------------------------------------------ direct AAudio (experimental)
+            if (com.example.player.aaudio.AAudioNative.available) item {
+                val aaudio = com.example.player.aaudio.AAudioConfig
+                SettingGroup {
+                    SettingSlot {
+                        SettingSwitchRow(
+                            title = "Direct AAudio output (experimental)",
+                            description = "Skips EQ, effects and the visualizer. Starts at the next song.",
+                            leadingIcon = Icons.Default.GraphicEq,
+                            checked = aaudio.enabledForUi,
+                            onCheckedChange = { aaudio.set(it, aaudio.exclusiveForUi) }
+                        )
+                    }
+                    if (aaudio.enabledForUi) SettingSlot {
+                        SettingSwitchRow(
+                            title = "Ask for exclusive mode",
+                            description = aaudio.status,
+                            leadingIcon = Icons.Default.GraphicEq,
+                            checked = aaudio.exclusiveForUi,
+                            onCheckedChange = { aaudio.set(true, it) }
+                        )
+                    }
+                }
+            }
 
             // ------------------------------------------------------------------ output profiles
             item { SettingCategoryHeader(title = "Output profiles") }
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Switch profile automatically",
                     description = "Detected output: ${detected.label}" +
@@ -223,8 +300,12 @@ fun SoundEqSettingsScreen(
                     onCheckedChange = { update(latest.copy(eqAutoSwitch = it)) }
                 )
             }
+                }
+            }
             if (!settings.eqAutoSwitch) {
-                item {
+            item {
+                SettingGroup {
+                    SettingSlot {
                     SettingDropdownRow(
                         title = "Use the profile for",
                         description = "Automatic switching is off, so this output's profile is always used",
@@ -235,6 +316,8 @@ fun SoundEqSettingsScreen(
                         onSelect = { update(latest.copy(eqManualOutput = it.key)) }
                     )
                 }
+                }
+            }
             }
             item {
                 Text(
@@ -247,6 +330,8 @@ fun SoundEqSettingsScreen(
                 )
             }
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingDropdownRow(
                     title = "Edit settings for",
                     description = when {
@@ -260,6 +345,8 @@ fun SoundEqSettingsScreen(
                     optionLabel = { it?.label ?: "All outputs (shared)" },
                     onSelect = { slot = it }
                 )
+            }
+                }
             }
             item {
                 Text(
@@ -291,7 +378,9 @@ fun SoundEqSettingsScreen(
                         }
                     }
                 }
-                item {
+            item {
+                SettingGroup {
+                    SettingSlot {
                     if (hasOverride) {
                         SettingRow(
                             title = "Use the shared settings for ${kind.label}",
@@ -308,8 +397,12 @@ fun SoundEqSettingsScreen(
                         )
                     }
                 }
+                }
+            }
                 if (!hasOverride && settings.archivedDeviceEqProfiles().containsKey(kind)) {
-                    item {
+            item {
+                SettingGroup {
+                    SettingSlot {
                         SettingRow(
                             title = "Restore ${kind.label}'s previous settings",
                             description = "Brings back the settings it had before it switched to the shared ones",
@@ -322,11 +415,15 @@ fun SoundEqSettingsScreen(
                     }
                 }
             }
+                }
+            }
 
             if (hasOverride) {
                 // -------------------------------------------------------------- equalizer
                 item { SettingCategoryHeader(title = "Equalizer") }
-                item {
+            item {
+                SettingGroup {
+                    SettingSlot {
                     SettingSwitchRow(
                         title = "Equalizer",
                         description = BypassModes.offWhile(modes)
@@ -338,7 +435,7 @@ fun SoundEqSettingsScreen(
                         onCheckedChange = { on -> edit { it.copy(eqEnabled = on) } }
                     )
                 }
-                item {
+                    SettingSlot {
                     val presets = SoundEngine.presetNames
                     SettingDropdownRow(
                         title = "EQ preset",
@@ -354,7 +451,7 @@ fun SoundEqSettingsScreen(
                         else "Turn on the Equalizer first."
                     )
                 }
-                item {
+                    SettingSlot {
                     SettingSliderRow(
                         title = "Preamp",
                         description = BypassModes.offWhile(modes) ?: "Raise (+) with a loudness boost or lower (-) the whole signal before the output",
@@ -368,6 +465,12 @@ fun SoundEqSettingsScreen(
                         disabledReason = "Turn off Original quality, Bit-perfect DAC or Pure Direct in Sound & EQ first."
                     )
                 }
+                }
+            }
+
+                // -------------------------------------------------------------- 10-band graphic EQ
+                item { SettingCategoryHeader(title = "10-band equalizer") }
+                item { TenBandEq(profile, !direct && com.example.player.dsp.NativeDspJni.available, edit = { t -> edit(t) }) }
 
                 // -------------------------------------------------------------- AutoEq (advanced)
                 if (settings.showAdvancedSettings) {
@@ -379,7 +482,8 @@ fun SoundEqSettingsScreen(
                 // With advanced settings on, the graph sits inside the AutoEq block above.
                 if (!settings.showAdvancedSettings) {
                     item { SettingCategoryHeader(title = "Frequency response", modifier = Modifier.settingAnchor("Frequency response")) }
-                    item { EqResponseSection(profile = profile, direct = direct, bypass = modes) }
+                    item { EqResponseSection(profile = profile, direct = direct, bypass = modes, clarity = settings.soundStudioClarity, clarityStrength = settings.soundClarityStrength,
+                        bass = com.example.audio.eq.BassPunch.from(settings.soundBassPunch)) }
                 }
 
                 // -------------------------------------------------------------- custom EQ (advanced)
@@ -389,7 +493,9 @@ fun SoundEqSettingsScreen(
                         CustomEqEditor(
                             profile = profile,
                             direct = direct,
-                            appliedEqText = { EqPipeline.effective(profile.resolve(), 0f, direct).toText() },
+                            appliedEqText = { EqPipeline.effective(profile.resolve(), 0f, direct, latest.soundStudioClarity,
+                                com.example.audio.eq.BassPunch.from(latest.soundBassPunch),
+                                latest.soundClarityStrength).toText() },
                             edit = { t -> edit(t) },
                             onMessage = { message = it }
                         )

@@ -31,6 +31,7 @@ import com.example.data.fallback.FallbackStreamResolver
 import com.example.data.fallback.YouTubeSearchParser
 import com.example.data.music.racePlaybackCandidates
 import com.example.data.plugin.ModulePlaybackResolver
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
@@ -45,6 +46,8 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+
+private const val JIOSAAVN_MODULE_ID = "jiosaavn"
 
 data class ResolvedAudioStream(
     val url: String,
@@ -114,6 +117,10 @@ class InnerTubeRepository(
     fun reportAtmosFailure(videoId: String, hard: Boolean) = atmosProvider.reportFailure(videoId, hard)
 
     fun reportPlaybackFailure(videoId: String, profileId: String?, moduleId: String? = null, httpStatus: Int? = null) {
+        if (moduleId == JIOSAAVN_MODULE_ID) {
+            jioSaavnFailed.add(videoId)
+            return
+        }
         // An Atmos stream is not a YouTube stream: nothing to cool down or invalidate on the YouTube side.
         if (moduleId == com.example.data.atmos.AtmosProvider.MODULE_ID) {
             reportAtmosFailure(videoId, hard = false)
@@ -156,7 +163,134 @@ class InnerTubeRepository(
      * ranked fallback search on regular YouTube is tried. When that fails too, the result is
      * `Result.failure(TrackUnavailableException)` so the player can skip to the next track.
      */
+    private class SongMatch(val song: TrackItem?)
+    private val songMatches = android.util.LruCache<String, SongMatch>(256)
+
+    /**
+     * The catalogue song behind a video id: YouTube Music's own counterpart link first, else a strict song search.
+     * Null when [videoId] already is a song or nothing matches. Also hands the song's square cover to the registry.
+     * A timeout or network error is not cached, so it is tried again next time.
+     */
+    suspend fun songFor(videoId: String, title: String, artist: String, durationSec: Int): TrackItem? {
+        songMatches.get(videoId)?.let { return it.song }
+        if (title.isBlank() || !com.example.data.model.ArtworkRegistry.isVideoId(videoId)) return null
+        val match = withTimeoutOrNull(3_500L) {
+            runCatchingCancellable {
+                val next = musicApi.nextRadio(videoId)
+                val linked = MusicVideoCounterpart.audioCounterpartId(next, videoId)
+                val type = MusicVideoCounterpart.decide(next, videoId)?.ownType
+                val song = when {
+                    linked != null -> InnerTubeJsonParser.parseNextRadio(next).tracks.firstOrNull { it.videoId == linked }
+                        ?: TrackItem(videoId = linked, title = title, artist = artist)
+                    type != MusicVideoCounterpart.ATV -> {
+                        val query = "${MusicVideoCounterpart.searchTitle(title)} $artist"
+                        val hits = InnerTubeJsonParser.parseSearchResults(musicApi.search(query, FILTER_SONGS_PARAMS)).songs
+                        MusicVideoCounterpart.bestSong(hits, title, artist, durationSec)
+                    }
+                    else -> null
+                }
+                if (song != null && song.videoId != videoId) {
+                    SafeLog.i("LyricsSync", "upgraded $videoId (type=$type) -> ATV song ${song.videoId} '${song.title}'")
+                }
+                SongMatch(song)
+            }.getOrNull()
+        } ?: return null
+        songMatches.put(videoId, match)
+        match.song?.let { com.example.data.model.ArtworkRegistry.remember(videoId, it.thumbnailUrl) }
+        return match.song
+    }
+
+    private fun isVideoFrame(url: String) = url.contains("ytimg.com/vi")
+
+    /** Home suggestions are songs: video cards are dropped, and shelves that only held videos go with them. */
+    private fun List<HomeShelf>.songsOnly(): List<HomeShelf> = mapNotNull { shelf ->
+        val kept = shelf.items.filterNot { it.type == BrowseItemType.SONG && isVideoFrame(it.thumbnailUrl) }
+        if (kept.isEmpty()) null else shelf.copy(items = kept)
+    }
+
+    private val jioSaavn by lazy { com.example.data.jiosaavn.JioSaavnService(okhttp3.OkHttpClient()) }
+
+    /** Songs whose JioSaavn stream failed while playing: they stay on YouTube until the app restarts. */
+    /** Songs JioSaavn answered "not found" for, with when: asking again on every play only delays the start. */
+    private val jioSaavnMisses = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private val jioSaavnFailed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
+     * The stream for a song. With [allowJioSaavn] (playback only) JioSaavn is asked first when the listener prefers
+     * the quality is High, and otherwise only when YouTube cannot provide the song. A JioSaavn result is used only on a strict
+     * title, artist and duration match; everything else behaves as it did.
+     */
     suspend fun resolveAudioStream(
+        videoId: String,
+        profile: AudioQualityProfile,
+        forceRefresh: Boolean = false,
+        trackTitle: String = "",
+        trackArtist: String = "",
+        trackDurationSec: Int = 0,
+        atmos: com.example.data.atmos.AtmosConfig? = null,
+        allowJioSaavn: Boolean = false,
+        /** null = follow the stream menu ("High stream"); downloads say for themselves. */
+        preferJioSaavn: Boolean? = null
+    ): Result<ResolvedAudioStream> = withContext(Dispatchers.IO) {
+        val saavn = allowJioSaavn && trackTitle.isNotBlank() && trackArtist.isNotBlank() &&
+            !com.example.net.OfflineMode.enabled && videoId !in jioSaavnFailed
+        // "High stream" asks JioSaavn 320 kbps first; the YouTube choices stay on YouTube
+        if (saavn && profile == AudioQualityProfile.HIGH &&
+            (preferJioSaavn ?: preferencesRepository.userSettings.first().soundPreferJioSaavn)
+        ) {
+            // Atmos still comes first
+            atmos?.let { atmosProvider.resolve(videoId, it, forceRefresh) }?.let { return@withContext Result.success(it) }
+            // bounded, so an unreachable JioSaavn cannot hold up the start of a song
+            val missedAt = jioSaavnMisses[videoId]
+            if (missedAt == null || System.currentTimeMillis() - missedAt > 10 * 60_000L) {
+                var answered = false
+                val found = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                    resolveFromJioSaavn(profile, trackTitle, trackArtist, trackDurationSec).also { answered = true }
+                }
+                if (found != null) return@withContext Result.success(found)
+                // a timeout is a slow network, not a missing song: only a real answer is remembered
+                if (answered) jioSaavnMisses[videoId] = System.currentTimeMillis()
+            }
+        }
+        val youTube = resolveFromYouTube(
+            videoId, profile, forceRefresh, trackTitle, trackArtist, trackDurationSec, atmos
+        )
+        if (youTube.isSuccess || !saavn) return@withContext youTube
+        resolveFromJioSaavn(profile, trackTitle, trackArtist, trackDurationSec)?.let { Result.success(it) } ?: youTube
+    }
+
+    private suspend fun resolveFromJioSaavn(
+        profile: AudioQualityProfile,
+        title: String,
+        artist: String,
+        durationSec: Int
+    ): ResolvedAudioStream? {
+        val found = jioSaavn.resolveStream(
+            title = title,
+            artist = artist,
+            expectedDurationSeconds = durationSec.takeIf { it > 0 },
+            maxBitrateKbps = when (profile) {
+                AudioQualityProfile.DATA_SAVER -> 96
+                AudioQualityProfile.BALANCED -> 160
+                else -> null
+            }
+        ) ?: return null
+        val kbps = found.bitrateKbps ?: 160
+        return ResolvedAudioStream(
+            url = found.url,
+            candidate = com.example.audio.StreamFormatCandidate(
+                found.url, 0, "audio/mp4; codecs=\"mp4a.40.2\"", kbps * 1000, 44_100, null,
+                found.contentLengthBytes, (found.durationSeconds ?: durationSec) * 1000L
+            ),
+            headers = found.requestHeaders,
+            clientName = "JioSaavn",
+            mimeTypeOverride = found.mimeType,
+            moduleId = JIOSAAVN_MODULE_ID
+        )
+    }
+
+    private suspend fun resolveFromYouTube(
         videoId: String,
         profile: AudioQualityProfile,
         forceRefresh: Boolean = false,
@@ -206,11 +340,25 @@ class InnerTubeRepository(
         // shortcut: fixed delay, make it adaptive (p90 of recent resolves) if it fires too often.
         var hedgeFired = false
         var primaryResult: Result<ResolvedAudioStream>? = null
-        val primary = if (!fallbackPossible || loopFallbackTried) resolveById(videoId) else {
+        // A music video plays the catalogue song instead, so sound and synced lyrics line up.
+        val effectiveVideoId = if (fallbackPossible) {
+            songFor(videoId, trackTitle, trackArtist, trackDurationSec)?.videoId ?: videoId
+        } else {
+            videoId
+        }
+        val primary = if (!fallbackPossible || loopFallbackTried) resolveById(effectiveVideoId) else {
             val primaryDone = CompletableDeferred<Unit>()
             racePlaybackCandidates(
                 first = {
-                    try { resolveById(videoId).also { primaryResult = it }.getOrNull() } finally { primaryDone.complete(Unit) }
+                    try {
+                        val atvAttempt = resolveById(effectiveVideoId)
+                        val finalAttempt = if (atvAttempt.isFailure && effectiveVideoId != videoId) {
+                            resolveById(videoId)
+                        } else atvAttempt
+                        finalAttempt.also { primaryResult = it }.getOrNull()
+                    } finally {
+                        primaryDone.complete(Unit)
+                    }
                 },
                 second = {
                     if (withTimeoutOrNull(FALLBACK_HEDGE_MS) { primaryDone.await() } != null) null
@@ -406,7 +554,7 @@ class InnerTubeRepository(
                 }
 
                 HomeFeedPage(
-                    shelves = distinctShelves,
+                    shelves = distinctShelves.songsOnly(),
                     cursor = HomeFeedCursor(
                         stage = 1,
                         year = year,
@@ -553,7 +701,7 @@ class InnerTubeRepository(
 
                 val merged = (cursor.currentShelves + added).distinctBy { it.title }
                 HomeFeedPage(
-                    shelves = merged,
+                    shelves = merged.songsOnly(),
                     cursor = nextStage?.let {
                         cursor.copy(
                             stage = it,
@@ -648,7 +796,10 @@ class InnerTubeRepository(
             if (now - at < RADIO_CACHE_MS) return@withContext list
         }
         val fresh = runCatchingCancellable {
-            InnerTubeJsonParser.parseNextRadio(musicApi.nextRadio(videoId)).tracks.filter { isStrictSong(it) }
+            val seedId = songMatches.get(videoId)?.song?.videoId ?: videoId
+            val all = InnerTubeJsonParser.parseNextRadio(musicApi.nextRadio(seedId)).tracks.filter { isStrictSong(it) }
+            // songs only, unless that would leave almost nothing to play
+            all.filterNot { isVideoFrame(it.thumbnailUrl) }.takeIf { it.size >= 5 } ?: all
         }.onFailure {
             com.example.security.SafeLog.w("Radio", "radio request failed for $videoId", it)
         }.getOrDefault(emptyList())
@@ -1043,6 +1194,8 @@ class InnerTubeRepository(
                 val lyricsBrowseId = nextData.lyricsBrowseId
                     ?: error("No lyrics browseId provided for track $videoId")
 
+                YtTimedLyrics.fetch(lyricsBrowseId)?.let { return@runCatchingCancellable Pair(it, "YouTube Music") }
+
                 val lyricsRaw = musicApi.browse(lyricsBrowseId)
                 val (lyrics, source) = InnerTubeJsonParser.parseLyricsText(lyricsRaw)
                     ?: error("Could not parse lyrics text")
@@ -1100,7 +1253,9 @@ class InnerTubeRepository(
                 MusicVideoCounterpart.decide(musicApi.nextRadio(track.videoId), track.videoId)
             }.getOrNull()
             // An own id whose type is unknown may be a square Art Track: try the search first, own video stays the last resort (3).
-            decision?.videoId?.takeUnless { it == track.videoId && decision.ownType == null }?.let { id ->
+            val officialTypes = setOf(MusicVideoCounterpart.OMV, MusicVideoCounterpart.OFFICIAL_SOURCE)
+            val linkedType = decision?.videoType
+            decision?.videoId?.takeIf { linkedType in officialTypes }?.let { id ->
                 musicApi.resolveVideoStreamUrl(id, maxHeight)?.let { resolved ->
                     return@runCatchingCancellable remember(MusicVideoSource(resolved.first, id, id != track.videoId))
                 }
@@ -1116,12 +1271,17 @@ class InnerTubeRepository(
                         .getOrDefault(emptyList())
                         .filter { c ->
                             val tolerance = if (track.durationSeconds > 0) maxOf(15, track.durationSeconds / 5) else Int.MAX_VALUE
-                            (track.durationSeconds <= 0 || kotlin.math.abs(c.durationSec - track.durationSeconds) <= tolerance) &&
+                            // official videos often add a story intro or outro, so they may run much longer than the song
+                            val longest = if (MusicVideoCounterpart.looksOfficial(c.title, c.channel, cleanArtist))
+                                maxOf(tolerance, 180) else tolerance
+                            (track.durationSeconds <= 0 || c.durationSec - track.durationSeconds in -tolerance..longest) &&
                                 MusicVideoCounterpart.isCandidate(c.title, c.channel, wanted)
                         }
                         .sortedBy { c ->
                             val durDiff = if (track.durationSeconds > 0) kotlin.math.abs(c.durationSec - track.durationSeconds) else 0
-                            MusicVideoCounterpart.searchScore(c.title, c.channel, cleanArtist, track.title, durDiff)
+                            val penalty = if (MusicVideoCounterpart.looksOfficial(c.title, c.channel, cleanArtist))
+                                minOf(durDiff, 20) else durDiff
+                            MusicVideoCounterpart.searchScore(c.title, c.channel, cleanArtist, track.title, penalty)
                         }
                         .take(2)
                     if (hits.isNotEmpty()) return@run hits
@@ -1132,6 +1292,13 @@ class InnerTubeRepository(
             for (cand in candidates) {
                 musicApi.resolveVideoStreamUrl(cand.videoId, maxHeight)?.let { resolved ->
                     return@runCatchingCancellable remember(MusicVideoSource(resolved.first, cand.videoId, cand.videoId != track.videoId))
+                }
+            }
+
+            // a linked user upload is better than nothing once no official video was found
+            decision?.videoId?.takeIf { linkedType == MusicVideoCounterpart.UGC && it != track.videoId }?.let { id ->
+                musicApi.resolveVideoStreamUrl(id, maxHeight)?.let { resolved ->
+                    return@runCatchingCancellable remember(MusicVideoSource(resolved.first, id, true))
                 }
             }
 
@@ -1294,4 +1461,4 @@ class InnerTubeRepository(
 
 private const val UNAVAILABLE_LOOP_WINDOW_MS = 90_000L
 private const val UNAVAILABLE_LOOP_HITS = 2
-private const val FALLBACK_HEDGE_MS = 4_000L
+private const val FALLBACK_HEDGE_MS = 7_500L

@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -157,6 +159,21 @@ fun PulseTubeApp(
     openUpdateEvent: Int = 0
 ) {
     val navController = rememberNavController()
+    // Automatic Spotify Liked Songs & Playlists sync when signed in (no toggle needed).
+    // Imports run one at a time (see PulseViewModel.syncSpotifyLibrary) so they do not trip Spotify throttling.
+    val spotifyAppCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val spotifyAuthForSync by com.example.canvas.CanvasServices.session(spotifyAppCtx).state.collectAsStateWithLifecycle()
+    LaunchedEffect(spotifyAuthForSync) {
+        when (spotifyAuthForSync) {
+            com.example.canvas.SpotifyAuthState.ACTIVE -> {
+                kotlinx.coroutines.delay(2_000L)
+                viewModel.autoSyncSpotifyLibrary()
+            }
+            com.example.canvas.SpotifyAuthState.LOGGED_OUT -> viewModel.resetSpotifySync()
+            else -> Unit
+        }
+    }
+
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
 
@@ -475,7 +492,7 @@ fun PulseTubeApp(
     val openBrowsePage: (String, BrowseItemType) -> Unit = { id, type ->
         viewModel.setPlayerExpanded(false)
         viewModel.openCollectionById(id, type)
-        navController.navigate(CollectionDetailRoute(id, type.name))
+        navController.navigate(CollectionDetailRoute(id, type.name)) { launchSingleTop = true }
     }
     val likeWithHaptic: (TrackItem) -> Unit = remember(viewModel, haptics, tactileEnabled) {
         { track ->
@@ -491,10 +508,14 @@ fun PulseTubeApp(
         }
     }
     val navBarScrollState = rememberNavBarScrollState()
+    var showCinematicMode by remember { mutableStateOf(false) }
     LaunchedEffect(currentDestination?.route) {
         navBarScrollState.show()
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.example.ui.components.LocalOnOpenCinematicMode provides { showCinematicMode = true }
+    ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
 
@@ -685,7 +706,7 @@ fun PulseTubeApp(
                                         viewModel.openCollectionDetail(card)
                                         navController.navigate(
                                             CollectionDetailRoute(card.id, card.type.name)
-                                        )
+                                        ) { launchSingleTop = true }
                                     },
                                     onToggleLike = likeWithHaptic,
                                     onAddToQueue = queueWithHaptic,
@@ -726,7 +747,7 @@ fun PulseTubeApp(
                                     onOpenPlaylist = { playlist ->
                                         val id = "local:" + playlist.id
                                         viewModel.openCollectionById(id, BrowseItemType.PLAYLIST)
-                                        navController.navigate(CollectionDetailRoute(id, BrowseItemType.PLAYLIST.name))
+                                        navController.navigate(CollectionDetailRoute(id, BrowseItemType.PLAYLIST.name)) { launchSingleTop = true }
                                     },
                                     onDeletePlaylist = { playlist -> viewModel.deleteSavedPlaylist(playlist.id) },
                                     bottomContentPadding = listBottomPad
@@ -764,7 +785,7 @@ fun PulseTubeApp(
                                         viewModel.openCollectionDetail(card)
                                         navController.navigate(
                                             CollectionDetailRoute(card.id, card.type.name)
-                                        )
+                                        ) { launchSingleTop = true }
                                     },
                                     onToggleLike = likeWithHaptic,
                                     onAddToQueue = queueWithHaptic,
@@ -824,7 +845,7 @@ fun PulseTubeApp(
                                     onOpenPlaylist = { playlist ->
                                         val id = "local:" + playlist.id
                                         viewModel.openCollectionById(id, BrowseItemType.PLAYLIST)
-                                        navController.navigate(CollectionDetailRoute(id, BrowseItemType.PLAYLIST.name))
+                                        navController.navigate(CollectionDetailRoute(id, BrowseItemType.PLAYLIST.name)) { launchSingleTop = true }
                                     },
                                     onDeletePlaylist = { playlist -> viewModel.deleteSavedPlaylist(playlist.id) },
                                     downloadedTracks = downloadsMap.values.map { it.toTrackItem() },
@@ -859,6 +880,16 @@ fun PulseTubeApp(
                                     bottomContentPadding = listBottomPad,
                                     settings = userSettings,
                                     onUpdateSettings = viewModel::updateSettings
+                                )
+                            }
+
+                            composable<SettingsRoute.Connections> {
+                                com.example.ui.settings.ConnectionsSettingsScreen(
+                                    onBack = { navController.popBackStack() },
+                                    onSpotifySyncNow = { viewModel.syncSpotifyLibrary() },
+                                    settings = userSettings,
+                                    onUpdateSettings = viewModel::updateSettings,
+                                    onYouTubeSyncNow = { viewModel.syncYouTubeNow() }
                                 )
                             }
 
@@ -905,6 +936,9 @@ fun PulseTubeApp(
                                     onImportPlaylist = viewModel::importPlaylist,
                                     onExportBackupJson = viewModel::exportBackupJson,
                                     onImportBackupJson = viewModel::importBackupJson,
+                                    likedTracks = viewModel.likedTracks.collectAsStateWithLifecycle().value,
+                                    playlists = viewModel.savedPlaylists.collectAsStateWithLifecycle().value,
+                                    onRemoveDuplicates = viewModel::removeDuplicates,
                                     onBack = { navController.popBackStack() }
                                 )
                             }
@@ -950,7 +984,9 @@ fun PulseTubeApp(
                             composable<SettingsRoute.Stats> {
                                 val playedTracks by viewModel.statsTracks.collectAsStateWithLifecycle()
                                 val statsPeriod by viewModel.statsPeriod.collectAsStateWithLifecycle()
+                                val insights by viewModel.listeningInsights.collectAsStateWithLifecycle()
                                 StatsScreen(
+                                    insights = insights,
                                     playedTracks = playedTracks,
                                     period = statsPeriod,
                                     onPeriodChange = viewModel::setStatsPeriod,
@@ -981,7 +1017,11 @@ fun PulseTubeApp(
                                     detailState = detailState,
                                     playbackState = playbackState,
                                     likedIds = likedIds,
-                                    onBack = { navController.popBackStack() },
+                                    onBack = {
+                                        if (navController.currentBackStackEntry == entry) {
+                                            navController.popBackStack()
+                                        }
+                                    },
                                     onRetry = { viewModel.openCollectionById(route.browseId, type) },
                                     onRemoveFromPlaylist = if (viewModel.isEditablePlaylist(route.browseId)) {
                                         { track -> viewModel.removeFromSavedPlaylist(route.browseId, track) }
@@ -1008,7 +1048,7 @@ fun PulseTubeApp(
                                         viewModel.openCollectionDetail(card)
                                         navController.navigate(
                                             CollectionDetailRoute(card.id, card.type.name)
-                                        )
+                                        ) { launchSingleTop = true }
                                     },
                                     savedPlaylists = savedPlaylists,
                                     onAddToPlaylist = viewModel::addTrackToPlaylist,
@@ -1123,6 +1163,7 @@ fun PulseTubeApp(
                             onOpenLyrics = { viewModel.setPlayerExpanded(true, openLyrics = true) },
                             onSwipeDown = viewModel::pauseIfPlaying,
                             livePlayback = viewModel.playbackState,
+                            onSeek = viewModel::seekTo,
                             compact = compact
                         )
                         }
@@ -1161,6 +1202,7 @@ fun PulseTubeApp(
                                 onOpenLyrics = { viewModel.setPlayerExpanded(true, openLyrics = true) },
                                 onSwipeDown = viewModel::pauseIfPlaying,
                                 livePlayback = viewModel.playbackState,
+                                onSeek = viewModel::seekTo,
                                 compact = { 0f }
                             )
                         }
@@ -1231,7 +1273,7 @@ fun PulseTubeApp(
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                     )
                                 }
                             }
@@ -1342,34 +1384,121 @@ fun PulseTubeApp(
                 }
             }
 
-            // Dual SimpMusic Entry Experiences:
-            // - Canvas Login Experience (Spotify WebView + sp_dc session)
-            // - No-Login Animated Artwork Experience (Apple Music smoothstep mesh + persisted Guest mode)
-            val entryModeToShow = previewEntryExperienceMode ?: if (onboardingNeeded) {
-                userSettings.preferredEntryExperience
-            } else {
-                null
-            }
-            if (entryModeToShow != null) {
-                com.example.ui.screens.SimpMusicEntryExperience(
-                    initialMode = entryModeToShow,
-                    favoriteArtist = favoriteArtistHero,
-                    currentUserName = userSettings.userName,
-                    isDismissible = previewEntryExperienceMode != null,
-                    onDismiss = { previewEntryExperienceMode = null },
-                    onEnterGuest = { displayName, suppressPrompt ->
-                        previewEntryExperienceMode = null
-                        viewModel.enterAsGuest(displayName = displayName, suppressPrompt = suppressPrompt)
+            // Cinematic Mode (Beta) overlay triggered by double-tapping the profile icon
+            AnimatedVisibility(
+                visible = showCinematicMode,
+                enter = fadeIn(tween(240)) + androidx.compose.animation.scaleIn(initialScale = 0.94f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+                exit = fadeOut(tween(180)) + androidx.compose.animation.scaleOut(targetScale = 0.96f),
+                modifier = Modifier.zIndex(90f)
+            ) {
+                com.example.ui.screens.CinematicModeScreen(
+                    likedTracks = likedTracks,
+                    playbackState = playbackState,
+                    livePlayback = viewModel.playbackState,
+                    onClose = { showCinematicMode = false },
+                    onPlayTrackFromLiked = { idx, shuffle ->
+                        viewModel.playQueue(likedTracks, idx, shuffle)
                     },
-                    onAuthenticatedComplete = { displayName ->
-                        previewEntryExperienceMode = null
-                        viewModel.completeAuthenticatedEntry(displayName = displayName)
-                    },
-                    onSwitchToGuestLogout = {
-                        viewModel.switchToGuestMode(appContext)
-                    }
+                    onTogglePlayPause = viewModel::togglePlayPause,
+                    onSeekTo = viewModel::seekTo,
+                    onToggleLike = likeWithHaptic,
+                    motionArtworkEnabled = userSettings.motionArtwork,
+                    spotifyCanvasEnabled = userSettings.spotifyCanvas
                 )
             }
+
+            // Clean normal Material 3 launch intro using the app's SVG vector logo.
+            var showIntroSplash by remember { mutableStateOf(true) }
+            val introScale = remember { androidx.compose.animation.core.Animatable(0.90f) }
+            val introAlpha = remember { androidx.compose.animation.core.Animatable(0f) }
+            LaunchedEffect(Unit) {
+                launch {
+                    introAlpha.animateTo(1f, androidx.compose.animation.core.tween(260))
+                }
+                introScale.animateTo(
+                    1f,
+                    androidx.compose.animation.core.spring(
+                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+                    )
+                )
+                kotlinx.coroutines.delay(380L)
+                introAlpha.animateTo(0f, androidx.compose.animation.core.tween(260))
+                showIntroSplash = false
+            }
+            if (showIntroSplash) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = introAlpha.value))
+                        .zIndex(99f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.graphicsLayer {
+                            alpha = introAlpha.value
+                            scaleX = introScale.value
+                            scaleY = introScale.value
+                        }
+                    ) {
+                        androidx.compose.material3.Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(88.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                androidx.compose.material3.Icon(
+                                    painter = androidx.compose.ui.res.painterResource(com.example.R.drawable.ic_mixtape_mark_white),
+                                    contentDescription = "Mixtape",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(48.dp)
+                                )
+                            }
+                        }
+                        androidx.compose.material3.Text(
+                            text = "Mixtape",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+            }
+
+            // never over the intro, sign-up, the full player or cinematic mode
+            com.example.ui.components.StarRepoPrompt(
+                allowed = !showIntroSplash && previewEntryExperienceMode == null && !onboardingNeeded &&
+                    !isPlayerActuallyVisible && !showCinematicMode,
+                modifier = Modifier.zIndex(80f)
+            )
+
+            if (previewEntryExperienceMode != null || onboardingNeeded) {
+                fun finish(guest: Boolean) {
+                    previewEntryExperienceMode = null
+                    viewModel.updateSettings {
+                        it.copy(
+                            userName = it.userName.ifBlank { if (guest) "Guest" else "Listener" },
+                            hasCompletedOnboarding = true,
+                            isGuestMode = guest,
+                            suppressLoginPrompt = true
+                        )
+                    }
+                }
+                com.example.ui.screens.EntryScreen(
+                    onSignedIn = { finish(guest = false) },
+                    onGuest = { finish(guest = true) },
+                    onImportBackupJson = viewModel::importBackupJson,
+                    onRestored = { finish(guest = true) },
+                    onOpenDownloads = {
+                        finish(guest = true)
+                        openOfflineLibrary = true
+                        navigateTopLevel(LibraryRoute)
+                    },
+                    onDismiss = if (previewEntryExperienceMode != null) ({ previewEntryExperienceMode = null }) else null
+                )
+            }
+            val entryModeToShow = previewEntryExperienceMode ?: if (onboardingNeeded) "entry" else null
             val activePopupRelease = updateSnapshot.popupRelease
             // New listener: ask for their name once the entry screen is done (animated in and out; not over an update popup)
             val settingsLoaded by viewModel.settingsLoaded.collectAsStateWithLifecycle()
@@ -1391,6 +1520,30 @@ fun PulseTubeApp(
                 onDismiss = { viewModel.updateSettings { it.copy(hasAskedForName = true) } },
                 fieldTag = "name_prompt_field"
             )
+            // YouTube Music sign-in popup: once per launch until signed in or "Don't show again"
+            val ytSession = remember { com.example.account.YouTubeAccountSession.get(appContext) }
+            val ytState by ytSession.state.collectAsStateWithLifecycle()
+            val promptPrefs = remember { appContext.getSharedPreferences("home_prefs", android.content.Context.MODE_PRIVATE) }
+            var ytPromptDone by rememberSaveable { mutableStateOf(promptPrefs.getBoolean("yt_signin_dismissed_forever", false)) }
+            var showYtLogin by remember { mutableStateOf(false) }
+            fun closeYtPrompt(forever: Boolean) {
+                ytPromptDone = true
+                if (forever) promptPrefs.edit().putBoolean("yt_signin_dismissed_forever", true).apply()
+            }
+            if (!ytPromptDone && !ytState.signedIn && settingsLoaded && entryFinished && entryModeToShow == null &&
+                userSettings.hasAskedForName && !showStartupRationale && activePopupRelease == null
+            ) {
+                com.example.ui.components.YtLoginPrompt(
+                    onLogin = { closeYtPrompt(it); showYtLogin = true },
+                    onDismiss = { closeYtPrompt(it) }
+                )
+            }
+            if (showYtLogin) {
+                com.example.ui.screens.YouTubeLoginDialog(
+                    onDismiss = { showYtLogin = false },
+                    onSignedIn = { cookie -> if (ytSession.signIn(cookie)) showYtLogin = false }
+                )
+            }
             if (activePopupRelease != null && entryModeToShow == null) {
                 com.example.ui.components.UpdateDialog(
                     currentVersion = updateSnapshot.currentVersion,
@@ -1404,6 +1557,7 @@ fun PulseTubeApp(
             }
         }
     }
+    } // end LocalOnOpenCinematicMode
 }
 
 private fun tabRank(d: androidx.navigation.NavDestination): Int = when {

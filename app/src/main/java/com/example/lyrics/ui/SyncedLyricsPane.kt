@@ -336,8 +336,8 @@ fun SyncedLyricsPane(
             glideJob = launch { glideTo(target) }
         }
         val tickNanos = when {
-            animationStyle == 2 -> 33_000_000L
-            caps.isLowRam || caps.isWeakGpu -> 24_000_000L
+            // only low-memory phones are throttled; the Static style used to run at 30 fps and looked choppy
+            caps.isLowRam -> 24_000_000L
             else -> 0L // Every Choreographer VSync frame (60/90/120fps wall-clock via SyncClock)
         }
         while (true) {
@@ -411,10 +411,18 @@ fun SyncedLyricsPane(
                     // Critically damped spring physics for smooth, zero-overshoot active-line tracking.
                     val omega = if (animationStyle == 2) STATIC_SCROLL_OMEGA else WORD_SCROLL_OMEGA
                     // Apple-style spring (dampingRatio 0.82, stiffness 180); the static style keeps its calmer critical damping
-                    val acc = if (animationStyle == 2) omega * omega * diff - 2f * omega * scrollVel
-                    else SPRING_STIFFNESS * diff - SPRING_DAMPING * scrollVel
-                    scrollVel += acc * dt
-                    val step = scrollVel * dt
+                    // integrated in small slices: one big slice after a dropped frame made the spring overshoot and jerk
+                    var remaining = dt
+                    var step = 0f
+                    while (remaining > 0f) {
+                        val h = minOf(remaining, 1f / 240f)
+                        val gap = diff - step
+                        val acc = if (animationStyle == 2) omega * omega * gap - 2f * omega * scrollVel
+                        else SPRING_STIFFNESS * gap - SPRING_DAMPING * scrollVel
+                        scrollVel += acc * h
+                        step += scrollVel * h
+                        remaining -= h
+                    }
                     val consumed = runCatchingCancellable { listState.scrollBy(step) }.getOrNull() ?: 0f
                     if (consumed == 0f) scrollVel = 0f
                 } else {
@@ -566,7 +574,8 @@ private class BlurCache {
     private var cached: androidx.compose.ui.graphics.RenderEffect? = null
 
     fun effect(px: Float): androidx.compose.ui.graphics.RenderEffect? {
-        val next = px.roundToInt()
+        // 2 px steps: half as many blur effects rebuilt while a line eases in or out of focus
+        val next = (px / 2f).roundToInt() * 2
         if (next != radius) {
             radius = next
             cached = if (next > 0) BlurEffect(next.toFloat(), next.toFloat(), TileMode.Decal) else null
@@ -814,7 +823,7 @@ internal fun anchorWithPrev(base: Float, prevH: Float, gap: Float, cur: Int, kee
 private const val PAST_ALPHA = 0.81f
 private const val FLOW_MAX_STEP = 3
 private const val SPRING_STIFFNESS = 180f
-private const val SPRING_DAMPING = 22.0f // 2 * 0.82 * sqrt(180)
+private const val SPRING_DAMPING = 24.7f // 2 * 0.92 * sqrt(180): settles with almost no bounce
 private const val STATIC_SCROLL_OMEGA = 9f
 private const val WORD_SCROLL_OMEGA = 7.5f
 

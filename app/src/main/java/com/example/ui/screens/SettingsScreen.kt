@@ -1,6 +1,17 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.Color
 import com.example.ui.components.rubberBand
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
 import com.example.ui.settings.SettingRow
@@ -55,8 +66,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -178,41 +187,28 @@ fun SettingsScreen(
     val seenCards = remember { mutableSetOf<String>() }
 
     // Always composed so it can animate out as well as in (it draws nothing while closed)
-    com.example.ui.components.NamePopup(
-        visible = showRename,
-        title = "Edit profile",
-        message = null,
-        initialName = userName,
-        confirmLabel = "Save",
-        dismissLabel = "Cancel",
-        onConfirm = { onRenameUser(it); showRename = false },
-        onDismiss = { showRename = false },
-        fieldTag = "rename_field"
-    )
+    if (showRename) {
+        EditNameDialog(
+            initialName = userName,
+            onSave = { onRenameUser(it); showRename = false },
+            onDismiss = { showRename = false }
+        )
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Settings",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = Mx.ink
+            com.example.ui.components.LargeScreenHeader(
+                title = "Settings",
+                enableAuraGlow = false,
+                glassPanel = false,
+                leading = {
+                    com.example.ui.components.HeaderIconButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.cd_back),
+                        onClick = onBack
                     )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back),
-                            tint = Mx.ink
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
+                }
             )
         },
         modifier = Modifier.testTag("settings_screen")
@@ -240,14 +236,10 @@ fun SettingsScreen(
                     },
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
                     colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
-                        focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.30f),
-                        unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = Color.Transparent
                     ),
                     modifier = Modifier.fillMaxWidth().testTag("settings_search")
                 )
@@ -284,12 +276,100 @@ fun SettingsScreen(
                     )
                 }
                 item(key = "accounts") {
-                    com.example.ui.settings.AccountsSection()
+                    com.example.ui.settings.SettingCategoryHeader(
+                        title = "Account & Connections"
+                    )
                 }
+                item(key = "connections_card") {
+                    com.example.ui.settings.SettingGlassGroup {
+                        com.example.ui.settings.SettingGlassRow(
+                            title = "Connections",
+                            description = "YouTube Music & Spotify sign-in, Canvas, lyrics & automatic sync",
+                            icon = Icons.Outlined.Hub,
+                            onClick = { onNavigateToSubscreen(SettingsRoute.Connections) }
+                        )
+                    }
+                }
+                if (settings != null && onUpdateSettings != null) {
+                    item(key = "presets_header") {
+                        com.example.ui.settings.SettingCategoryHeader(
+                            title = "Quick presets"
+                        )
+                    }
+                    item(key = "presets_group") {
+                        val active = com.example.ui.settings.SettingsPresets.current(settings)
+                        com.example.ui.settings.SettingGlassGroup {
+                            com.example.ui.settings.SettingsPreset.values().forEachIndexed { i, preset ->
+                                if (i > 0) com.example.ui.settings.SettingGlassDivider()
+                                com.example.ui.settings.SettingGlassRow(
+                                    title = preset.label,
+                                    description = preset.blurb,
+                                    icon = when (preset) {
+                                        com.example.ui.settings.SettingsPreset.BATTERY_SAVER -> Icons.Default.BatterySaver
+                                        com.example.ui.settings.SettingsPreset.BALANCED -> Icons.Default.Tune
+                                        com.example.ui.settings.SettingsPreset.MAX_QUALITY -> Icons.Default.HighQuality
+                                    },
+                                    onClick = { onUpdateSettings(com.example.ui.settings.SettingsPresets.apply(settings, preset)) },
+                                    trailing = {
+                                        if (active == preset) {
+                                            Text("Active", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    item(key = "presets_note") {
+                        Text(
+                            "Presets change artwork, effects and prefetch only. Your EQ, audio mode and account are never touched.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = com.example.ui.theme.Mx.mist,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
+                }
+                val showAdvanced = settings?.showAdvancedSettings ?: true
+                var cardIndex = 0
+                sections.forEach { section ->
+                    item(key = "header_${section.title}") {
+                        com.example.ui.settings.SettingCategoryHeader(
+                            title = section.title
+                        )
+                    }
+                    item(key = "group_${section.title}") {
+                        val order = cardIndex++
+                        com.example.ui.settings.SettingGlassGroup(
+                            modifier = Modifier.fadeSlideInOnce(
+                                seen = seenCards, key = section.title, index = order, offsetY = 14.dp
+                            )
+                        ) {
+                            section.items.filter { showAdvanced || it.route != SettingsRoute.Experimental }.forEachIndexed { i, category ->
+                                if (i > 0) com.example.ui.settings.SettingGlassDivider()
+                                com.example.ui.settings.SettingGlassRow(
+                                    title = if (showAdvanced) category.title else category.basicTitle ?: category.title,
+                                    description = if (showAdvanced) category.subtitle else category.basicSubtitle ?: category.subtitle,
+                                    icon = category.icon,
+                                    onClick = { onNavigateToSubscreen(category.route) }
+                                )
+                            }
+                        }
+                    }
+                }
+                if (settings != null && onUpdateSettings != null) {
+                    item(key = "advanced_switch") {
+                        com.example.ui.settings.SettingSwitchRow(
+                            title = "Show advanced settings",
+                            description = "Off keeps the everyday options. On adds Experimental features, AutoEq, custom EQ and diagnostics. Nothing you saved is changed.",
+                            leadingIcon = Icons.Default.Science,
+                            checked = settings.showAdvancedSettings,
+                            onCheckedChange = { onUpdateSettings(settings.copy(showAdvancedSettings = it)) }
+                        )
+                    }
+                }
+                // Moved Updates below the main setting categories for a cleaner top-down hierarchy.
                 item(key = "updates_summary") {
                     com.example.ui.settings.SettingCategoryHeader(
-                        title = "Updates",
-                        modifier = Modifier.padding(top = 6.dp)
+                        title = "Updates"
                     )
                 }
                 item(key = "updates_card") {
@@ -328,127 +408,171 @@ fun SettingsScreen(
                         }
                     }
                 }
-                if (settings != null && onUpdateSettings != null) {
-                    item(key = "presets_header") {
-                        com.example.ui.settings.SettingCategoryHeader(
-                            title = "Quick presets",
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
-                    }
-                    item(key = "presets_group") {
-                        val active = com.example.ui.settings.SettingsPresets.current(settings)
-                        com.example.ui.settings.SettingGlassGroup {
-                            com.example.ui.settings.SettingsPreset.values().forEachIndexed { i, preset ->
-                                if (i > 0) com.example.ui.settings.SettingGlassDivider()
-                                com.example.ui.settings.SettingGlassRow(
-                                    title = preset.label,
-                                    description = preset.blurb,
-                                    icon = when (preset) {
-                                        com.example.ui.settings.SettingsPreset.BATTERY_SAVER -> Icons.Default.BatterySaver
-                                        com.example.ui.settings.SettingsPreset.BALANCED -> Icons.Default.Tune
-                                        com.example.ui.settings.SettingsPreset.MAX_QUALITY -> Icons.Default.HighQuality
-                                    },
-                                    onClick = { onUpdateSettings(com.example.ui.settings.SettingsPresets.apply(settings, preset)) },
-                                    trailing = {
-                                        if (active == preset) {
-                                            Text("Active", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    item(key = "presets_note") {
-                        Text(
-                            "Presets change artwork, effects and prefetch only. Your EQ, audio mode and account are never touched.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = com.example.ui.theme.Mx.mist,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                    }
-                    item(key = "advanced_switch") {
-                        com.example.ui.settings.SettingSwitchRow(
-                            title = "Show advanced settings",
-                            description = "Off keeps the everyday options. On adds Experimental features, AutoEq, custom EQ and diagnostics. Nothing you saved is changed.",
-                            leadingIcon = Icons.Default.Science,
-                            checked = settings.showAdvancedSettings,
-                            onCheckedChange = { onUpdateSettings(settings.copy(showAdvancedSettings = it)) }
-                        )
-                    }
-                }
-                val showAdvanced = settings?.showAdvancedSettings ?: true
-                var cardIndex = 0
-                sections.forEach { section ->
-                    item(key = "header_${section.title}") {
-                        com.example.ui.settings.SettingCategoryHeader(
-                            title = section.title,
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
-                    }
-                    item(key = "group_${section.title}") {
-                        val order = cardIndex++
-                        com.example.ui.settings.SettingGlassGroup(
-                            modifier = Modifier.fadeSlideInOnce(
-                                seen = seenCards, key = section.title, index = order, offsetY = 14.dp
-                            )
-                        ) {
-                            section.items.filter { showAdvanced || it.route != SettingsRoute.Experimental }.forEachIndexed { i, category ->
-                                if (i > 0) com.example.ui.settings.SettingGlassDivider()
-                                com.example.ui.settings.SettingGlassRow(
-                                    title = if (showAdvanced) category.title else category.basicTitle ?: category.title,
-                                    description = if (showAdvanced) category.subtitle else category.basicSubtitle ?: category.subtitle,
-                                    icon = category.icon,
-                                    onClick = { onNavigateToSubscreen(category.route) }
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
     }
 }
 
+/** The profile: a solid Material 3 card with the photo, the name and what can be changed about them. */
 @Composable
 private fun ProfileCard(
     name: String,
     onClick: () -> Unit
 ) {
-    val accent = MaterialTheme.colorScheme.primary
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassCard(RoundedCornerShape(30.dp), GlassWeight.Regular)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 18.dp)
-            .testTag("settings_profile"),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(52.dp)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(accent),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = name.first().uppercase(),
-                color = MaterialTheme.colorScheme.onPrimary,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold)
-            )
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val avatarFile = remember { java.io.File(context.filesDir, "profile_avatar.jpg") }
+    var avatarStamp by remember { mutableStateOf(if (avatarFile.exists()) avatarFile.lastModified() else 0L) }
+    val pfpPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    avatarFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                avatarStamp = System.currentTimeMillis()
+            }
         }
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = name,
-                style = MaterialTheme.typography.titleLarge,
-                color = Mx.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text("Tap here to rename", style = MaterialTheme.typography.bodySmall, color = Mx.mist)
-        }
-        Icon(Icons.Default.Edit, contentDescription = "Rename", tint = Mx.mist, modifier = Modifier.size(20.dp))
     }
+    val pickPhoto = {
+        pfpPicker.launch(
+            androidx.activity.result.PickVisualMediaRequest(
+                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+            )
+        )
+    }
+    val scheme = MaterialTheme.colorScheme
+    val circle = androidx.compose.foundation.shape.CircleShape
+    val hasPhoto = avatarStamp > 0L && avatarFile.exists()
+    val pop = remember { androidx.compose.animation.core.Animatable(0.6f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        pop.animateTo(
+            1f,
+            androidx.compose.animation.core.spring(dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy)
+        )
+    }
+    androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+        color = scheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().testTag("settings_profile")
+    ) {
+        Box {
+        FallingProfileIcons(Modifier.matchParentSize())
+        Column(Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        // the photo pops in once, then sits still so it is easy to tap
+                        scaleX = pop.value
+                        scaleY = pop.value
+                    }.size(80.dp).clip(circle).background(scheme.primary).clickable { pickPhoto() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (hasPhoto) {
+                        coil.compose.AsyncImage(
+                            model = coil.request.ImageRequest.Builder(context)
+                                .data(avatarFile)
+                                .memoryCacheKey("pfp_$avatarStamp")
+                                .diskCacheKey("pfp_$avatarStamp")
+                                .build(),
+                            contentDescription = "Profile photo",
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = name.firstOrNull()?.uppercase() ?: "L",
+                            color = scheme.onPrimary,
+                            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text("Saved on this device", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.Button(onClick = onClick, modifier = Modifier.weight(1f)) { Text("Edit name") }
+                androidx.compose.material3.FilledTonalButton(onClick = { pickPhoto() }, modifier = Modifier.weight(1f)) {
+                    Text(if (hasPhoto) "Change photo" else "Add photo")
+                }
+            }
+            if (hasPhoto) {
+                androidx.compose.material3.TextButton(
+                    onClick = { if (avatarFile.delete()) avatarStamp = 0L },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) { Text("Remove photo") }
+            }
+        }
+        }
+    }
+}
+
+/** Music icons drifting down behind the profile. Decoration only: not read out, and it takes no touches. */
+@Composable
+private fun FallingProfileIcons(modifier: Modifier = Modifier) {
+    val icons = listOf(
+        Icons.Filled.MusicNote, Icons.Filled.Favorite, Icons.Filled.Headphones,
+        Icons.Filled.Star, Icons.Filled.Album, Icons.Filled.GraphicEq
+    )
+    var area by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val phase = androidx.compose.animation.core.rememberInfiniteTransition(label = "profile_fall").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(10_000, easing = androidx.compose.animation.core.LinearEasing)
+        ),
+        label = "profile_fall_phase"
+    )
+    val scheme = MaterialTheme.colorScheme
+    Box(modifier.onSizeChanged { area = it }) {
+        repeat(10) { i ->
+            androidx.compose.material3.Icon(
+                imageVector = icons[i % icons.size],
+                contentDescription = null,
+                tint = (if (i % 2 == 0) scheme.primary else scheme.tertiary).copy(alpha = 0.22f),
+                modifier = Modifier
+                    .size((14 + (i * 5) % 9).dp)
+                    // position and spin are read while drawing only, so nothing recomposes per frame
+                    .graphicsLayer {
+                        val progress = ((i * 0.382f) + phase.value * (1 + i % 2)) % 1f
+                        translationX = ((i * 0.618f + 0.05f) % 1f) * (area.width - size.width)
+                        translationY = progress * (area.height + 2 * size.height) - size.height
+                        rotationZ = (if (i % 2 == 0) 1 else -1) * 360f * phase.value + i * 29f
+                    }
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditNameDialog(initialName: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(initialName) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text("Edit profile") },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(40) },
+                label = { Text("Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("rename_field")
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.Button(onClick = { onSave(name.trim()) }, enabled = name.isNotBlank()) { Text("Save") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }

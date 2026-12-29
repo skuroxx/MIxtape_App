@@ -389,7 +389,7 @@ fun LyricsShareDialog(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                    com.example.ui.components.WavyLoadingIndicator(size = 28.dp, contained = false, color = Color.White)
                 }
             }
 
@@ -486,11 +486,12 @@ fun LyricsShareDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 16.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color.White.copy(alpha = 0.07f))
-                        .padding(14.dp),
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f))
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(28.dp))
+                        .padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     when (activeTool) {
                         0 -> {
@@ -580,10 +581,10 @@ fun LyricsShareDialog(
                                                 bitmap = artwork!!.asImageBitmap(),
                                                 contentDescription = st.label,
                                                 contentScale = ContentScale.Crop,
-                                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
+                                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(3.dp))
                                             )
                                         } else {
-                                            Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Color.DarkGray))
+                                            Box(Modifier.size(48.dp).clip(RoundedCornerShape(3.dp)).background(Color.DarkGray))
                                         }
                                         Spacer(Modifier.height(4.dp))
                                         Text(st.label, fontSize = 11.sp, color = Color.White, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
@@ -601,7 +602,7 @@ fun LyricsShareDialog(
                                         }
                                         .padding(8.dp)
                                 ) {
-                                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+                                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
                                         Icon(Icons.Filled.AddPhotoAlternate, "Gallery", tint = Color.White, modifier = Modifier.size(22.dp))
                                     }
                                     Spacer(Modifier.height(4.dp))
@@ -631,7 +632,7 @@ fun LyricsShareDialog(
                                                 CardFont.RETRO -> FontFamily.Monospace
                                                 CardFont.WIDE, CardFont.MUSIC -> com.example.ui.theme.MontserratFamily
                                                 CardFont.FUN -> com.example.ui.theme.PlusJakartaSansFamily
-                                                else -> FontFamily.SansSerif
+                                                else -> com.example.ui.theme.OutfitFamily
                                             },
                                             fontStyle = if (fontOpt == CardFont.SLANTED) FontStyle.Italic else FontStyle.Normal,
                                             fontWeight = FontWeight.Bold,
@@ -924,31 +925,50 @@ private fun clock(ms: Long): String = String.format(java.util.Locale.US, "%d:%02
 
 @Composable
 private fun ToolTile(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val container = if (selected) androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer
+    else androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh
+    val content = if (selected) androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer
+    else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) Color.White else Color.White.copy(alpha = 0.08f))
+            .clip(RoundedCornerShape(20.dp))
+            .background(container)
+            .border(
+                width = 1.dp,
+                color = if (selected) androidx.compose.material3.MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                else Color.White.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(20.dp)
+            )
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Icon(icon, label, tint = if (selected) Color(0xFF0B0B0D) else Color.White, modifier = Modifier.size(22.dp))
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = if (selected) Color(0xFF0B0B0D) else Color.White.copy(alpha = 0.85f))
+        Icon(icon, label, tint = content, modifier = Modifier.size(22.dp))
+        Text(
+            label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = content
+        )
     }
 }
 
 @Composable
 private fun AlignIconButton(icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+    val container = if (selected) androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer
+    else androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHighest
+    val content = if (selected) androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer
+    else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(38.dp)
             .clip(CircleShape)
-            .background(if (selected) Color.White else Color.White.copy(alpha = 0.10f))
+            .background(container)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null, tint = if (selected) Color(0xFF0B0B0D) else Color.White, modifier = Modifier.size(20.dp))
+        Icon(icon, null, tint = content, modifier = Modifier.size(20.dp))
     }
 }
 

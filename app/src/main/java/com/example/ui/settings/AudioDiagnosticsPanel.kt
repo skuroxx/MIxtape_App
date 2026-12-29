@@ -234,6 +234,7 @@ fun AudioDiagnosticsPanel(settings: UserSettings) {
                 if (it.bypass) "Nothing (bypassed by ${it.bypassReason ?: "a bypass mode"})"
                 else "${it.filterCount} filter(s) sent to the engine (${stats.activeFilters} active at this sample rate) · " +
                     String.format(Locale.US, "gain %+.1f dB", it.gainDb) +
+                    (if (it.headroomTrimDb < -0.05f) String.format(Locale.US, " (includes %.1f dB automatic headroom)", it.headroomTrimDb) else "") +
                     (if (it.customBands > 0) " · ${it.customBands} custom band(s)" else "")
             } ?: "Nothing yet",
             leadingIcon = Icons.Default.Equalizer

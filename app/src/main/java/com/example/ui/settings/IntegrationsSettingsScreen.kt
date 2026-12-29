@@ -168,6 +168,8 @@ fun IntegrationsSettingsScreen(
                 SettingCategoryHeader(title = "Home screen")
             }
             item {
+                SettingGroup {
+                    SettingSlot {
                 // The now-playing widget already ships with the app; this is the way to find and add it.
                 val widgetManager = android.appwidget.AppWidgetManager.getInstance(context)
                 val canPin = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
@@ -186,12 +188,16 @@ fun IntegrationsSettingsScreen(
                     }) else null
                 )
             }
+                }
+            }
 
             item {
                 SettingCategoryHeader(title = "Social & Scrobbling")
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingRow(
                     title = "Last.fm Scrobbler",
                     description = "Needs a Last.fm sign-in. Not available in this beta.",
@@ -205,8 +211,7 @@ fun IntegrationsSettingsScreen(
                     }
                 )
             }
-
-            item {
+                    SettingSlot {
                 if (!DiscordPresence.isAvailable) {
                     // No SDK / Application ID in this build: say so, never pretend to be connected.
                     SettingRow(
@@ -273,12 +278,16 @@ fun IntegrationsSettingsScreen(
                     }
                 }
             }
+                }
+            }
 
             item {
                 SettingCategoryHeader(title = "Motion & Video Loops")
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Animated artwork",
                     description = "Looping cover videos from Apple Music. No account needed",
@@ -290,8 +299,7 @@ fun IntegrationsSettingsScreen(
                     }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Enable Canvas",
                     description = when (authState) {
@@ -301,7 +309,7 @@ fun IntegrationsSettingsScreen(
                     },
                     leadingIcon = Icons.Default.Videocam,
                     enabled = loggedIn,
-                    disabledReason = "Log in to Spotify below first.",
+                    disabledReason = "Sign in to Spotify in Settings → Connections.",
                     checked = loggedIn && settings.spotifyCanvas,
                     onCheckedChange = {
                         onUpdateSettings(settings.copy(spotifyCanvas = it))
@@ -309,58 +317,22 @@ fun IntegrationsSettingsScreen(
                     }
                 )
             }
-
-            item {
-                SettingRow(
-                    title = if (loggedIn) "Spotify connected" else "Log in to Spotify",
-                    description = when (authState) {
-                        SpotifyAuthState.LOGGED_OUT -> "Sign in with Spotify for Canvas videos and synced Spotify lyrics. Encrypted locally on this device."
-                        SpotifyAuthState.ACTIVE -> "Signed in and active. Tap to switch account, paste sp_dc, or log out"
-                        SpotifyAuthState.DEGRADED -> "Spotify temporarily throttled or rejected a hop; falling back to Apple Music and retrying automatically"
-                        SpotifyAuthState.EXPIRED -> "Spotify session expired. Tap to log in again or paste a fresh sp_dc cookie"
-                    },
-                    leadingIcon = Icons.Default.Key,
-                    onClick = { if (loggedIn) showAccountDialog = true else spotifyLogin.launch(Unit) },
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (!loggedIn) {
-                                TextButton(onClick = { showManualCookieDialog = true }) {
-                                    Text("sp_dc")
-                                }
-                            }
-                            Text(
-                                text = when (authState) {
-                                    SpotifyAuthState.ACTIVE -> "On"
-                                    SpotifyAuthState.DEGRADED -> "Cooldown"
-                                    SpotifyAuthState.EXPIRED -> "Expired"
-                                    SpotifyAuthState.LOGGED_OUT -> "Off"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = when (authState) {
-                                    SpotifyAuthState.ACTIVE -> Color(0xFF34C759)
-                                    SpotifyAuthState.EXPIRED -> MaterialTheme.colorScheme.error
-                                    else -> Color(0xFF8E8E93)
-                                }
-                            )
-                        }
-                    }
-                )
-            }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Spotify lyrics",
                     description = if (loggedIn) {
                         "Line-synced lyrics straight from Spotify, used alongside LyricsPlus, LRCLIB and the other sources"
                     } else {
-                        "Log in to Spotify above to use its lyrics"
+                        "Sign in to Spotify in Settings → Connections to use its lyrics"
                     },
                     leadingIcon = Icons.Default.MusicNote,
                     enabled = loggedIn,
-                    disabledReason = "Log in to Spotify below first.",
+                    disabledReason = "Sign in to Spotify in Settings → Connections.",
                     checked = loggedIn && settings.spotifyLyrics,
                     onCheckedChange = { onUpdateSettings(settings.copy(spotifyLyrics = it)) }
                 )
+            }
+                }
             }
 
         }

@@ -71,10 +71,11 @@ private const val F_MAX = 20000.0
  * Without a measurement only the applied filters are shown, and the screen says so.
  */
 @Composable
-fun EqResponseSection(profile: EqProfile, direct: Boolean, bypass: List<BypassModes.Mode> = emptyList()) {
+fun EqResponseSection(profile: EqProfile, direct: Boolean, bypass: List<BypassModes.Mode> = emptyList(), clarity: Boolean = false, clarityStrength: Float = 1f,
+                      bass: com.example.audio.eq.BassPunch = com.example.audio.eq.BassPunch.OFF) {
     val context: Context = LocalContext.current
     val resolved = remember(profile) { profile.resolve() }
-    val effective: EffectiveEq = remember(resolved, direct) { EqPipeline.effective(resolved, 0f, direct) }
+    val effective: EffectiveEq = remember(resolved, direct, clarity, bass, clarityStrength) { EqPipeline.effective(resolved, 0f, direct, clarity, bass, clarityStrength) }
     val grid = remember { EffectiveEq.logGrid(260, F_MIN, F_MAX) }
     val applied = remember(effective) { effective.responseDb(grid, EqPipeline.REFERENCE_RATE) }
 

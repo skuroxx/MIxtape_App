@@ -1,5 +1,8 @@
 package com.example.ui.settings
 
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Slider
 import androidx.compose.ui.draw.alpha
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -29,8 +32,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -72,26 +73,17 @@ fun SettingSubscreenScaffold(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = Mx.ink
+            com.example.ui.components.LargeScreenHeader(
+                title = title,
+                enableAuraGlow = false,
+                glassPanel = false,
+                leading = {
+                    com.example.ui.components.HeaderIconButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.cd_back),
+                        onClick = onBack
                     )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back),
-                            tint = Mx.ink
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
+                }
             )
         },
         content = { padding ->
@@ -113,17 +105,34 @@ fun SettingCategoryHeader(
     title: String,
     modifier: Modifier = Modifier
 ) {
-    val material3Ui = com.example.ui.theme.LocalMaterial3Ui.current
     Text(
         text = title,
-        style = MaterialTheme.typography.titleSmall.copy(
-            fontFamily = com.example.ui.theme.MontserratFamily,
-            fontWeight = FontWeight.ExtraBold
-        ),
-        color = if (material3Ui) MaterialTheme.colorScheme.primary else Mx.ink,
-        modifier = modifier.padding(start = 10.dp, end = 8.dp, top = 10.dp, bottom = 4.dp)
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.primary,
+        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
     )
 }
+
+/** True for rows inside a [SettingGroup], which shapes the outer corners for them. */
+private val LocalInSettingGroup = androidx.compose.runtime.compositionLocalOf { false }
+
+/**
+ * Rows that belong together: large outer corners, small ones between the rows. The rows carry no outer spacing of
+ * their own in here, so the first and last one meet the group's curve exactly instead of being sliced by it.
+ */
+@Composable
+fun SettingGroup(content: @Composable () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalInSettingGroup provides true) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(3.dp)
+        ) { content() }
+    }
+}
+
+/** Gives each merged list item its own scope, so their local names cannot clash. */
+@Composable
+fun SettingSlot(content: @Composable () -> Unit) = content()
 
 /**
  * One setting. Flat (no box): icon tile, title, description, optional trailing control, a hairline underneath.
@@ -148,7 +157,9 @@ fun SettingRow(
     showDivider: Boolean = true
 ) {
     val material3Ui = com.example.ui.theme.LocalMaterial3Ui.current
-    val rowShape = RoundedCornerShape(if (material3Ui) 16.dp else 20.dp)
+    val grouped = LocalInSettingGroup.current
+    // a row on its own is a complete card
+    val rowShape = RoundedCornerShape(if (grouped) 6.dp else 20.dp)
     val context = androidx.compose.ui.platform.LocalContext.current
     var showDetail by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
 
@@ -172,11 +183,12 @@ fun SettingRow(
         else -> { {} }
     }
 
-    Column(modifier = modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView)) {
+    Column(modifier = modifier.fillMaxWidth().padding(vertical = if (grouped) 0.dp else 2.dp).bringIntoViewRequester(bringIntoView)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(rowShape)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
                 .background(flashColor)
                 .then(
                     when {
@@ -194,12 +206,13 @@ fun SettingRow(
                     }
                 )
                 .then(if (enabled) Modifier else Modifier.alpha(0.38f))   // greyed out while unavailable
-                .heightIn(min = 64.dp)   // every row is at least as tall, so lists keep one rhythm whatever the text
-                .padding(horizontal = 8.dp, vertical = 12.dp),
+                .heightIn(min = 68.dp)   // every row is at least as tall, so lists keep one rhythm whatever the text
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (leadingIcon != null) {
-                MxIconBadge(icon = leadingIcon, size = 38.dp)
+                // the same solid circle as on the Settings hub
+                MxIconBadge(icon = leadingIcon, size = 40.dp)
                 Spacer(modifier = Modifier.width(14.dp))
             }
 
@@ -226,14 +239,10 @@ fun SettingRow(
             if (trailing != null) {
                 Spacer(modifier = Modifier.width(8.dp))
                 trailing()
+            } else if (onClick != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Mx.mist)
             }
-        }
-        if (showDivider) {
-            HorizontalDivider(
-                modifier = Modifier.padding(start = if (leadingIcon != null) 60.dp else 8.dp, end = 8.dp),
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-            )
         }
     }
 
@@ -286,52 +295,17 @@ fun StretchSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    val interaction = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val trackW = 52.dp
-    val trackH = 32.dp
-    val pad = 4.dp
-    val thumbH = 24.dp
-    val spring = androidx.compose.animation.core.spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.86f, stiffness = 520f)
-    val thumbW by androidx.compose.animation.core.animateDpAsState(if (pressed && enabled) 36.dp else 24.dp, spring, label = "thumbW")
-    val progress by androidx.compose.animation.core.animateFloatAsState(
-        if (checked) 1f else 0f,
-        androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 420f),
-        label = "thumbX"
+    // Material's switch keeps the thumb visible against the track in every dynamic and song-tinted palette.
+    androidx.compose.material3.Switch(
+        checked = checked,
+        onCheckedChange = { onToggle() },
+        modifier = modifier,
+        enabled = enabled,
+        // a tick when on; when off the plain Material 3 thumb, without a cross
+        thumbContent = if (checked) {
+            { Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) }
+        } else null
     )
-    val track by androidx.compose.animation.animateColorAsState(
-        if (checked) MaterialTheme.colorScheme.primary else Mx.slabTop,
-        androidx.compose.animation.core.tween(180), label = "track"
-    )
-    val thumb by androidx.compose.animation.animateColorAsState(
-        if (checked) MaterialTheme.colorScheme.onPrimary else Mx.mist,
-        androidx.compose.animation.core.tween(180), label = "thumb"
-    )
-    val x = pad + (trackW - pad * 2 - thumbW) * progress
-    Box(
-        modifier = modifier
-            .size(trackW, trackH)
-            .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(track)
-            .then(if (enabled) Modifier.alpha(1f) else Modifier.alpha(0.6f))
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                interactionSource = interaction,
-                indication = null,
-                role = androidx.compose.ui.semantics.Role.Switch,
-                onValueChange = { onToggle() }
-            )
-    ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .offset(x = x)
-                .size(thumbW, thumbH)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(thumb)
-        )
-    }
 }
 
 @Composable
@@ -467,7 +441,9 @@ fun SettingSliderRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .padding(vertical = 1.5.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer)
                 .background(flashColor)
                 .pressScale(
                     pressedScale = 0.99f,
@@ -552,7 +528,7 @@ fun SettingGlassGroup(
         modifier = modifier
             .fillMaxWidth()
             .clip(MxShape.slab)
-            .background(Mx.slab),
+            .background(MaterialTheme.colorScheme.surfaceContainer.compositeOver(MaterialTheme.colorScheme.background)),
         content = content
     )
 }

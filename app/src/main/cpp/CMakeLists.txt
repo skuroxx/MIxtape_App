@@ -58,3 +58,12 @@ target_include_directories(mixtape_dsd PRIVATE dsd)
 target_compile_features(mixtape_dsd PRIVATE cxx_std_20)
 target_compile_options(mixtape_dsd PRIVATE -O2 -Wall -Wextra -fvisibility=hidden -fno-math-errno)
 target_link_options(mixtape_dsd PRIVATE -Wl,-z,max-page-size=16384)
+
+# ---------------------------------------------------------------------------------------------------------------
+# Direct AAudio output (experimental). libaaudio is opened with dlopen, so nothing extra is linked.
+# ---------------------------------------------------------------------------------------------------------------
+add_library(mixtape_aaudio SHARED aaudio/aaudio_output.cpp)
+target_compile_features(mixtape_aaudio PRIVATE cxx_std_17)
+target_compile_options(mixtape_aaudio PRIVATE -O2 -Wall -Wextra -fvisibility=hidden)
+target_link_libraries(mixtape_aaudio ${CMAKE_DL_LIBS})
+target_link_options(mixtape_aaudio PRIVATE -Wl,-z,max-page-size=16384)

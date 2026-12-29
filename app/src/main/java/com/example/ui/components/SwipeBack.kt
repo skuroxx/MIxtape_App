@@ -35,7 +35,7 @@ fun Modifier.swipeBack(onBack: () -> Unit): Modifier = composed {
             orientation = Orientation.Horizontal,
             onDragStopped = { velocity ->
                 val x = offset.floatValue
-                if (x > width.floatValue * 0.3f || (velocity > 900f && x > 40f)) {
+                if (x > width.floatValue * 0.14f || (velocity > 350f && x > 24f)) {
                     onBack()
                 } else {
                     Animatable(x).animateTo(0f) { offset.floatValue = value }

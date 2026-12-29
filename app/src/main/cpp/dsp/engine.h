@@ -156,6 +156,8 @@ private:
     uint32_t primeFrames_ = 0;  // frames still to run hidden before the cross-fade into the wet path may start
     double mix_ = 0.0;      // 0 = dry (bypass), 1 = fully processed
     double fadeStep_ = 1.0;
+    static constexpr uint32_t kDitherSeed = 0x9E3779B9u;  // any non-zero value
+    uint32_t ditherState_ = kDitherSeed;
 };
 
 }  // namespace mixtape::dsp

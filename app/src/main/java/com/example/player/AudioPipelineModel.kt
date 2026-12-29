@@ -1,5 +1,6 @@
 package com.example.player
 
+import com.example.audio.eq.OutputKind
 import java.util.Locale
 
 /** Value shown when a fact is not known (also what the reference design shows). */
@@ -33,10 +34,14 @@ internal data class AudioPipelineInput(
     val customBands: Int = 0,
     /** ReplayGain / loudness normalization plus preamp, in dB. Null when no gain has been calculated yet. */
     val gainDb: Float? = null,
+    /** Automatic headroom taken off the gain (0 or negative). Null until the engine has published. */
+    val headroomTrimDb: Float? = null,
     /** Limiter gain reduction right now, in dB. Null while the engine is idle. */
     val limiterReductionDb: Float? = null,
     /** True only while PCM is really streaming straight to a USB DAC. */
     val usbDirect: Boolean = false,
+    /** "exclusive" or "shared" while samples really go to AAudio. */
+    val aaudioMode: String? = null,
     /** True only when a bit-perfect mixer was really set (BitPerfectStatus.isEngaged). */
     val bitPerfectEngaged: Boolean = false,
     /** Sample rate leaving the player: the USB stream rate or the AudioTrack rate. 0 when unknown. */
@@ -46,7 +51,12 @@ internal data class AudioPipelineInput(
     val routeLabel: String = "",
     val deviceName: String? = null,
     /** "Dolby Atmos \u2022 passthrough" while an Atmos stream plays (see AtmosPlaybackEngine.pipelineLabel), else null. */
-    val atmosLabel: String? = null
+    val atmosLabel: String? = null,
+    val sourceName: String = "YouTube",
+    /** Tone stages switched on besides the EQ: "Studio Clarity", "Bass Punch". */
+    val toneStages: List<String> = emptyList(),
+    /** "Crossfeed", "Mono", "Balance" while they are really processing. */
+    val stereoStages: List<String> = emptyList()
 )
 
 private val LOSSLESS_CODECS = setOf("FLAC", "ALAC", "WAV")
@@ -104,11 +114,26 @@ private fun eqLabel(i: AudioPipelineInput): String = when {
     else -> "Flat"
 }
 
+private fun activeStages(i: AudioPipelineInput): String {
+    if (i.bypass == null) return PIPELINE_UNKNOWN
+    val stages = buildList {
+        if (!i.bypass) {
+            if (i.gainDb != null && kotlin.math.abs(i.gainDb) >= 0.05f) add("Gain")
+            if (i.filterCount > 0 || i.autoEqName != null || i.customBands > 0) add("EQ")
+            addAll(i.toneStages)
+        }
+        addAll(i.stereoStages)
+        if (i.limiterReductionDb != null) add("Limiter")
+    }
+    return stages.joinToString(", ").ifEmpty { "None" }
+}
+
 private fun bitExact(i: AudioPipelineInput, inRate: Int): String = when {
     i.bypass == null -> PIPELINE_UNKNOWN
-    i.bypass == false -> "No \u2014 DSP is processing"
+    i.bypass == false || i.stereoStages.isNotEmpty() -> "No \u2014 DSP is processing"
     inRate > 0 && i.outputRateHz > 0 && inRate != i.outputRateHz -> "No \u2014 converted downstream"
     i.usbDirect -> "Yes \u2014 direct USB, DSP bypassed"
+    i.aaudioMode != null -> "Not verified \u2014 AAudio ${i.aaudioMode}, DSP bypassed"
     i.bitPerfectEngaged -> "Yes \u2014 bit-perfect USB mixer"
     else -> "No \u2014 mixed by Android"
 }
@@ -125,7 +150,7 @@ internal fun buildAudioPipeline(i: AudioPipelineInput): List<PipelineSection> {
 
     val track = PipelineSection(
         PipelineSection.Kind.TRACK, "TRACK INFO", listOf(
-            PipelineRow("Source", if (i.isLocal) "Local file" else "YouTube"),
+            PipelineRow("Source", if (i.isLocal) "Local file" else i.sourceName),
             PipelineRow("Format", codec ?: PIPELINE_UNKNOWN),
             PipelineRow("Bit Depth", depth?.let { "$it-bit" } ?: PIPELINE_UNKNOWN),
             PipelineRow("Sample Rate", pipelineKhz(inRate) ?: PIPELINE_UNKNOWN),
@@ -158,18 +183,24 @@ internal fun buildAudioPipeline(i: AudioPipelineInput): List<PipelineSection> {
 
     val dsp = PipelineSection(
         PipelineSection.Kind.DSP, "DSP", listOf(
-            PipelineRow("PCM Format", pipelineEncodingLabel(i.decodedEncoding) ?: PIPELINE_UNKNOWN),
+            PipelineRow("Decoder Output", pipelineEncodingLabel(i.decodedEncoding) ?: PIPELINE_UNKNOWN),
             PipelineRow("Sample Rate", pipelineKhz(i.dspRateHz) ?: PIPELINE_UNKNOWN),
             PipelineRow("Gain", i.gainDb?.let { String.format(Locale.US, "%+.1f dB", it) } ?: PIPELINE_UNKNOWN),
+            PipelineRow("Auto headroom", when {
+                i.headroomTrimDb == null || i.bypass == true -> PIPELINE_UNKNOWN
+                i.headroomTrimDb > -0.05f -> "Not needed"
+                else -> String.format(Locale.US, "%.1f dB", i.headroomTrimDb)
+            }),
             PipelineRow("Limiter", i.limiterReductionDb?.let { String.format(Locale.US, "%.1f dB reduction", it) } ?: PIPELINE_UNKNOWN),
             PipelineRow("EQ Preset", eqLabel(i)),
-            PipelineRow("Output API", if (i.usbDirect) "Direct USB" else "AudioTrack"),
+            PipelineRow("Active Stages", activeStages(i)),
+            PipelineRow("Output API", if (i.usbDirect) "Direct USB" else if (i.aaudioMode != null) "AAudio" else "AudioTrack"),
             PipelineRow("Bit-exact", bitExact(i, inRate))
         )
     )
 
     val route = i.routeLabel.ifBlank { PIPELINE_UNKNOWN }
-    val audioTrack = if (i.usbDirect) "Not used (direct USB)" else {
+    val audioTrack = if (i.usbDirect) "Not used (direct USB)" else if (i.aaudioMode != null) "Not used (AAudio)" else {
         val enc = pipelineEncodingLabel(i.trackEncoding)
         val khz = pipelineKhz(i.trackRateHz)
         if (enc != null && khz != null) "$enc / $khz" else PIPELINE_UNKNOWN
@@ -178,10 +209,15 @@ internal fun buildAudioPipeline(i: AudioPipelineInput): List<PipelineSection> {
         PipelineSection.Kind.OUTPUT, "OUTPUT DEVICE", listOf(
             PipelineRow("Device Name", i.deviceName?.takeIf { it.isNotBlank() } ?: route),
             PipelineRow("Route", route),
-            PipelineRow("Transport", if (i.usbDirect) "Direct USB" else "AudioTrack"),
-            PipelineRow("Direct", if (i.usbDirect) "Active" else "Not active (mixed path)"),
+            PipelineRow("Transport", if (i.usbDirect) "Direct USB" else if (i.aaudioMode != null) "AAudio" else "AudioTrack"),
+            PipelineRow(
+                "Direct",
+                if (i.usbDirect) "Active" else if (i.aaudioMode == "exclusive") "AAudio exclusive" else "Not active (mixed path)"
+            ),
             PipelineRow("AudioTrack", audioTrack)
-        )
+        ) + if (!i.usbDirect && i.routeLabel == OutputKind.SPEAKER.label) listOf(
+            PipelineRow("Note", "The phone speaker always plays through Android's mixer. Direct and bit-perfect output are for USB DACs.")
+        ) else emptyList()
     )
 
     return listOf(track, decoder, resampler, dsp, output)

@@ -19,6 +19,7 @@ import com.decent.usbaudio.UsbAudioDeviceInfo
 import com.decent.usbaudio.UsbAudioStream
 import com.example.audio.eq.PcmGain
 import com.example.audio.eq.UsbIsoMath
+import com.example.playback.dsd.Dop
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -55,6 +56,8 @@ class UsbDirectAudioSink(context: Context, wrapped: AudioSink) : ForwardingAudio
     )
 
     private var inputFormat: Format? = null
+    /** Set by the first DoP buffer of a stream: from then on nothing may scale or reroute these bytes. */
+    private var dopStream = false
     private var rate = 0
     private var encoding = C.ENCODING_INVALID
     private var plan: Plan? = null
@@ -106,6 +109,7 @@ class UsbDirectAudioSink(context: Context, wrapped: AudioSink) : ForwardingAudio
         val outputChannels = audioSinkConfig.outputChannelMapping?.toArray()
         synchronized(lock) {
             this.inputFormat = inputFormat
+            dopStream = false
             if (!UsbDirectConfig.enabled || !eligible(inputFormat, outputChannels)) {
                 if (route != Route.SYSTEM) { closeStream(); releaseDevice() }
                 route = Route.SYSTEM
@@ -144,6 +148,7 @@ class UsbDirectAudioSink(context: Context, wrapped: AudioSink) : ForwardingAudio
             startMediaTimeUs = C.TIME_UNSET
             endRequested = false
             advancingReported = false
+            dopStream = false
             applyDisabled()
         }
     }
@@ -175,8 +180,14 @@ class UsbDirectAudioSink(context: Context, wrapped: AudioSink) : ForwardingAudio
         // Claim outside our own lock: another deck's sink may be surrendering the DAC from its thread.
         if (route == Route.UNDECIDED && playing && !acquireClaim()) return false
         synchronized(lock) {
+            val format = inputFormat
+            if (!dopStream && encoding(format) == C.ENCODING_PCM_24BIT && format != null &&
+                Dop.isDop(buffer, format.sampleRate, format.channelCount)
+            ) dopStream = true
             when (route) {
                 Route.SYSTEM -> {
+                    // DoP through Android's output would be loud noise: it becomes silence, and the clock keeps going
+                    if (dopStream && !mute(buffer)) return true
                     // After a failed direct attempt the system route needs a moment to come back; never use the speaker meanwhile.
                     if (SystemClock.elapsedRealtime() < routeWaitUntilMs && !usbOutputPresent()) return false
                     return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
@@ -238,6 +249,18 @@ class UsbDirectAudioSink(context: Context, wrapped: AudioSink) : ForwardingAudio
             val played = (framesBase + (s?.framesWritten ?: 0L) - queued).coerceAtLeast(0L)
             return startMediaTimeUs + played * 1_000_000L / rate
         }
+    }
+
+    private fun encoding(format: Format?): Int = format?.pcmEncoding ?: C.ENCODING_INVALID
+
+    /** Zeroes the buffer in place. False (and consumed) if it cannot be written to. */
+    private fun mute(buffer: ByteBuffer): Boolean = runCatching {
+        for (i in buffer.position() until buffer.limit()) buffer.put(i, 0)
+        UsbDirectConfig.report("DSD (DoP) needs direct USB output to this DAC. Muted to avoid noise.")
+        true
+    }.getOrElse {
+        buffer.position(buffer.limit())
+        false
     }
 
     // ---- opening ---------------------------------------------------------------------------------------------------
@@ -396,6 +419,16 @@ class UsbDirectAudioSink(context: Context, wrapped: AudioSink) : ForwardingAudio
 
     private fun write(s: UsbAudioStream, buffer: ByteBuffer) {
         val n = buffer.remaining()
+        if (dopStream) {
+            // no gain, ramp or dither: any change to these bits destroys the DSD. Volume zero sends DSD silence.
+            if (scratch.size != n) scratch = ByteArray(n)
+            buffer.get(scratch, 0, n)
+            if (effectiveGain() == 0f) Dop.silence(scratch)
+            UsbDirectConfig.softwareGain = 1f
+            gainPrimed = false
+            s.writeRaw(scratch, C.ENCODING_PCM_24BIT)
+            return
+        }
         val to = effectiveGain()
         val from = if (gainPrimed) lastAppliedGain else to
         gainPrimed = true

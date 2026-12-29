@@ -55,7 +55,6 @@ fun AboutSettingsScreen(
     var showDiagnostics by remember { mutableStateOf(false) }
     var showAppLicense by remember { mutableStateOf(false) }
     var showOpenSourceLicenses by remember { mutableStateOf(false) }
-    var showDisclaimer by remember { mutableStateOf(false) }
 
     if (showDiagnostics) {
         val spotifyAuth by CanvasServices.session(context).state.collectAsStateWithLifecycle()
@@ -191,22 +190,22 @@ fun AboutSettingsScreen(
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingRow(
                     title = "Media Transport",
                     description = "AndroidX Media3 / ExoPlayer with DASH, HLS & direct transport",
                     leadingIcon = Icons.Default.Info
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingRow(
                     title = "Design System",
                     description = "Obsidian Glass UI with refractive surfaces and fluid typography",
                     leadingIcon = Icons.Default.Description
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingRow(
                     title = "Playback & Source Diagnostics",
                     description = "Inspect live codec/bitrate, LUFS loudness, Spotify session health, lyrics status, and cache usage",
@@ -221,8 +220,7 @@ fun AboutSettingsScreen(
                     }
                 )
             }
-
-            item {
+                    SettingSlot {
                 var crashReporting by remember { mutableStateOf(com.example.diagnostics.SentryReporting.isEnabled(context)) }
                 SettingSwitchRow(
                     title = "Crash reporting",
@@ -236,8 +234,7 @@ fun AboutSettingsScreen(
                     enabled = com.example.diagnostics.SentryReporting.isConfigured
                 )
             }
-
-            item {
+                    SettingSlot {
                 val scope = androidx.compose.runtime.rememberCoroutineScope()
                 var sending by remember { mutableStateOf(false) }
                 SettingRow(
@@ -265,28 +262,16 @@ fun AboutSettingsScreen(
                     modifier = Modifier.testTag("report_bug")
                 )
             }
+                }
+            }
 
             item {
                 SettingCategoryHeader(title = "Legal & Open Source")
             }
 
             item {
-                SettingRow(
-                    title = "Disclaimer",
-                    description = "Independent open-source project for educational and research use. No media hosting or brand affiliation.",
-                    leadingIcon = Icons.Default.Info,
-                    onClick = { showDisclaimer = true },
-                    trailing = {
-                        Text(
-                            text = "View",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                )
-            }
-
-            item {
+                SettingGroup {
+                    SettingSlot {
                 SettingRow(
                     title = "App License (GPL-3.0)",
                     description = "GNU General Public License v3.0 — same license used by SimpMusic and LastWave",
@@ -301,8 +286,7 @@ fun AboutSettingsScreen(
                     }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingRow(
                     title = "Open Source Licenses",
                     description = "GPL-3.0, Apache 2.0, MIT, SIL OFL 1.1, and third-party SDK notices",
@@ -317,37 +301,9 @@ fun AboutSettingsScreen(
                     }
                 )
             }
-        }
-    }
-
-    if (showDisclaimer) {
-        AlertDialog(
-            onDismissRequest = { showDisclaimer = false },
-            title = { Text("Disclaimer") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    Text(
-                        text = MIXTAPE_DISCLAIMER,
-                        style = MaterialTheme.typography.bodySmall
-                    )
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(MIXTAPE_DISCLAIMER))
-                        android.widget.Toast.makeText(context, "Disclaimer copied", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                ) { Text("Copy") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDisclaimer = false }) { Text("Close") }
             }
-        )
+        }
     }
 
     if (showAppLicense) {
@@ -416,14 +372,6 @@ fun AboutSettingsScreen(
         )
     }
 }
-
-private val MIXTAPE_DISCLAIMER = """
-Mixtape is an independent, non-commercial, open-source music client created for learning and research.
-
-• No Affiliation: Mixtape is not connected to, sponsored by, endorsed by, or maintained by Google LLC, YouTube, YouTube Music, Spotify, Apple Inc., Last.fm, Discord Inc., or any related company.
-• No Hosted Media: Mixtape does not host, mirror, or redistribute copyrighted audio on private servers. Playback streams and track metadata are retrieved directly from publicly accessible services at runtime.
-• Trademarks: All brand names, icons, product names, and logos referenced in the app remain the property of their respective owners.
-""".trimIndent()
 
 private val APP_GPL3_NOTICE = """
 Mixtape Android Music Player

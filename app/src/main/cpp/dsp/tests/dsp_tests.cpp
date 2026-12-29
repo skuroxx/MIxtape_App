@@ -153,6 +153,33 @@ TEST(pcm_roundtrip_is_exact) {
     CHECK(okf);
 }
 
+TEST(pcm16_dither_keeps_exact_samples_and_preserves_sub_lsb_level) {
+    constexpr uint32_t n = 200000;
+    std::vector<double> data(n);
+    std::vector<uint8_t> out(n * 2);
+    BlockView v;
+    v.ch[0] = data.data(); v.channels = 1; v.frames = n;
+    uint32_t state = 1;
+    for (uint32_t i = 0; i < n; ++i) data[i] = (static_cast<int>(i % 65536) - 32768) / 32768.0;
+    pcm::fromPlanarDither16(v, out.data(), state);
+    bool exact = true;
+    for (uint32_t i = 0; i < n; ++i) {
+        int16_t q; std::memcpy(&q, &out[i * 2], 2);
+        exact = exact && q == static_cast<int>(i % 65536) - 32768;
+    }
+    CHECK(exact);
+    // 0.25 LSB rounds to silence without dither; with it the average keeps the level and stays within +-1 LSB
+    for (auto& x : data) x = 0.25 / 32768.0;
+    pcm::fromPlanarDither16(v, out.data(), state);
+    double sum = 0; int peak = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        int16_t q; std::memcpy(&q, &out[i * 2], 2);
+        sum += q; peak = std::max(peak, std::abs(static_cast<int>(q)));
+    }
+    CHECK(std::fabs(sum / n - 0.25) < 0.01);
+    CHECK(peak <= 1);
+}
+
 TEST(pcm_writer_saturates_and_survives_nan) {
     uint8_t b[4];
     pcm::writeSample<PcmEncoding::kPcm16>(b, 5.0);  int16_t s; std::memcpy(&s, b, 2); CHECK(s == 32767);
@@ -351,6 +378,54 @@ TEST(limiter_never_exceeds_ceiling_and_recovers) {
     double tail = rms(std::vector<uint8_t>(q.end() - 44100 * 8, q.end()), PcmEncoding::kFloat32, 2, 0);
     double expect = rms(std::vector<uint8_t>(quiet.end() - 44100 * 8, quiet.end()), PcmEncoding::kFloat32, 2, 0);
     CHECK(std::fabs(tail / expect - 1.0) < 0.005);
+}
+
+// A tone at fs/4 sampled 45 degrees off its crests: every sample is 3 dB below the real peak.
+TEST(limiter_true_peak_catches_inter_sample_overs_only_when_processing) {
+    for (bool processing : {false, true}) {
+        static PeakLimiter lim;
+        StreamFormat fmt{48000, 1, PcmEncoding::kFloat32};
+        lim.prepare(fmt);
+        Params p;
+        p.gainDb = processing ? 1.f : 0.f;
+        lim.setParams(p);
+        static double buf[4800];
+        for (int i = 0; i < 4800; ++i) buf[i] = 1.3 * std::sin(1.5707963267948966 * i + 0.7853981633974483);
+        BlockView v;
+        v.ch[0] = buf;
+        v.channels = 1;
+        v.frames = 4800;
+        lim.process(v);
+        double top = 0.0;
+        for (int i = 2000; i < 4800; ++i) top = std::fmax(top, std::fabs(buf[i]));
+        const double truePeak = top * 1.4142135623730951;
+        if (processing) CHECK(truePeak <= 1.0);
+        else CHECK(std::fabs(top - 1.3 * 0.7071067811865476) < 1e-9);
+    }
+}
+
+TEST(limiter_flat_equalizer_does_not_count_as_processing) {
+    static PeakLimiter lim;
+    StreamFormat fmt{48000, 1, PcmEncoding::kFloat32};
+    for (float bandGain : {0.f, -3.f, 3.f}) {
+        lim.prepare(fmt);
+        Params p;
+        p.flags = kFlagEqEnabled;
+        p.bandCount = 10;
+        p.bands[4].gainDb = bandGain;
+        lim.setParams(p);
+        static double buf[4800];
+        for (int i = 0; i < 4800; ++i) buf[i] = 1.3 * std::sin(1.5707963267948966 * i + 0.7853981633974483);
+        BlockView v;
+        v.ch[0] = buf;
+        v.channels = 1;
+        v.frames = 4800;
+        lim.process(v);
+        double top = 0.0;
+        for (int i = 2000; i < 4800; ++i) top = std::fmax(top, std::fabs(buf[i]));
+        if (bandGain > 0.f) CHECK(top * 1.4142135623730951 <= 1.0);
+        else CHECK(std::fabs(top - 1.3 * 0.7071067811865476) < 1e-9);
+    }
 }
 
 TEST(non_finite_input_cannot_poison_state) {

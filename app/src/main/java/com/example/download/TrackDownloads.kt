@@ -227,16 +227,24 @@ object TrackDownloads {
     /** Downloads [track]. Resolves a fresh stream with the quality chosen in Settings, then saves it in 1 MB ranges. */
     suspend fun download(context: Context, repository: InnerTubeRepository, track: TrackItem): Result<DownloadedTrack> =
         downloadResolvedStream(context, track) {
-            val chosen = com.example.player.runCatchingCancellable { repository.audioQuality.first() }
-                .getOrDefault(AudioQualityProfile.HIGH)
-            val profile = if (chosen == AudioQualityProfile.AUTO) AudioQualityProfile.HIGH else chosen
+            val chosen = com.example.player.runCatchingCancellable {
+                AudioQualityProfile.fromId(
+                    com.example.data.local.PreferencesRepository(context.applicationContext).userSettings.first().downloadQuality
+                )
+            }.getOrDefault(AudioQualityProfile.HIGH)
+            val metered = (context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager)
+                ?.isActiveNetworkMetered == true
+            val profile = if (chosen != AudioQualityProfile.AUTO) chosen
+                else if (metered) AudioQualityProfile.BALANCED else AudioQualityProfile.HIGH
             repository.resolveAudioStream(
                 videoId = track.videoId,
                 profile = profile,
                 forceRefresh = true,
                 trackTitle = track.title,
                 trackArtist = track.artist,
-                trackDurationSec = track.durationSeconds
+                trackDurationSec = track.durationSeconds,
+                allowJioSaavn = true,
+                preferJioSaavn = profile == AudioQualityProfile.HIGH
             ).getOrThrow()
         }
 

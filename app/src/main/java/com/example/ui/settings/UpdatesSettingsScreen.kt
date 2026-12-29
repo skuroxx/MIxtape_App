@@ -75,27 +75,29 @@ fun UpdatesSettingsScreen(
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingRow(
                     title = "Current installed version",
                     description = snapshot.currentVersion,
                     leadingIcon = Icons.Default.Info
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingRow(
                     title = "Latest available stable version",
                     description = snapshot.latestKnownVersion ?: "Not checked yet",
                     leadingIcon = Icons.Default.SystemUpdate
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingRow(
                     title = "Update channel",
                     description = snapshot.channel,
                     leadingIcon = Icons.Default.Security
                 )
+            }
+                }
             }
 
             item {
@@ -103,6 +105,8 @@ fun UpdatesSettingsScreen(
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Automatic update checks",
                     description = if (snapshot.autoCheckEnabled) {
@@ -115,21 +119,21 @@ fun UpdatesSettingsScreen(
                     leadingIcon = Icons.Default.Notifications
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingRow(
                     title = "Last checked",
                     description = formatCheckedTimestamp(snapshot.lastCheckedAtMs),
                     leadingIcon = Icons.Default.Refresh
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingRow(
                     title = "Update status",
                     description = describeUpdateState(snapshot.state),
                     leadingIcon = Icons.Default.CheckCircle
                 )
+            }
+                }
             }
 
             item {
@@ -142,11 +146,7 @@ fun UpdatesSettingsScreen(
                         .testTag("check_updates_button")
                 ) {
                     if (isChecking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
+                        com.example.ui.components.WavyLoadingIndicator(size = 18.dp, contained = false, color = MaterialTheme.colorScheme.onPrimary)
                         Spacer(Modifier.size(10.dp))
                         Text("Checking for updates…")
                     } else {

@@ -94,7 +94,8 @@ fun StatsScreen(
     onPeriodChange: (StatsPeriod) -> Unit = {},
     onPlayTrack: (TrackItem, List<TrackItem>) -> Unit,
     onPlayArtist: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    insights: com.example.data.stats.ListeningInsights? = null
 ) {
     val totalPlays = remember(playedTracks) {
         playedTracks.sumOf { it.playCount }.coerceAtLeast(1)
@@ -153,333 +154,121 @@ fun StatsScreen(
             return@SettingSubscreenScaffold
         }
 
-        val accent = MaterialTheme.colorScheme.primary
-        val heroBg = if (com.example.ui.theme.LocalMaterial3Ui.current) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        } else {
-            Mx.slab
-        }
-
+        val scheme = MaterialTheme.colorScheme
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .rubberBand()
-                .padding(paddingValues),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)
+            modifier = Modifier.fillMaxSize().rubberBand().padding(paddingValues).padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             item(key = "stats_period") { PeriodChips(period, onPeriodChange) }
 
             item(key = "stats_hero") {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = heroBg,
-                    border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(scheme.primaryContainer).padding(24.dp)
                 ) {
-                    Box(
-                        modifier = Modifier.background(
-                            Brush.linearGradient(
-                                listOf(
-                                    accent.copy(alpha = 0.22f),
-                                    Color.Transparent,
-                                    accent.copy(alpha = 0.08f)
-                                )
-                            )
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = accent.copy(alpha = 0.20f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = accent,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Your Listening Recap",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = accent
-                                        )
-                                    }
-                                }
+                    Text("Listening time", style = MaterialTheme.typography.titleSmall, color = scheme.onPrimaryContainer)
+                    Text(
+                        formatListeningDuration(estimatedSeconds),
+                        style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = scheme.onPrimaryContainer
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = {
+                        val mix = topSongItems.shuffled()
+                        onPlayTrack(mix.first(), mix)
+                    }) {
+                        Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Shuffle top songs")
+                    }
+                }
+            }
 
-                                if (topSongItems.isNotEmpty()) {
-                                    Button(
-                                        onClick = {
-                                            val mix = topSongItems.shuffled()
-                                            onPlayTrack(mix.first(), mix)
-                                        },
-                                        shape = CircleShape,
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = accent,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary
-                                        ),
-                                        modifier = Modifier.height(34.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Shuffle Mix", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-                                    }
-                                }
-                            }
+            if (insights != null) item(key = "stats_top_day") {
+                Row(
+                    Modifier.padding(top = 5.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                        .background(scheme.secondaryContainer).padding(20.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Most listening day", style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSecondaryContainer, modifier = Modifier.weight(1f))
+                    Text(WeekdayNames[insights.favouriteWeekday], style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = scheme.onSecondaryContainer)
+                }
+            }
 
-                            Column {
-                                Text(
-                                    text = formatListeningDuration(estimatedSeconds),
-                                    style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = Mx.ink
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = "$rawTotalPlays plays across ${playedTracks.size} tracks and $uniqueArtistsCount artists",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Mx.mist
-                                )
+            if (insights != null && insights.dayPartMs.sum() > 0L) item(key = "stats_day_part") {
+                val names = listOf("Morning", "Afternoon", "Evening", "Night")
+                val most = insights.dayPartMs.max()
+                val total = insights.dayPartMs.sum()
+                Column(
+                    Modifier.padding(top = 5.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                        .background(scheme.surfaceContainerHigh).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Most listening time: ${names[insights.dayPartMs.indexOf(most)]}",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = scheme.onSurface)
+                    names.forEachIndexed { i, name ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(name, Modifier.width(92.dp), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                            Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(scheme.surfaceContainerLow)) {
+                                Box(Modifier.fillMaxWidth(insights.dayPartMs[i].toFloat() / most).height(10.dp).background(scheme.primary))
                             }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                StatTile(
-                                    label = "Total plays",
-                                    value = rawTotalPlays.toString(),
-                                    icon = Icons.Filled.PlayArrow,
-                                    tint = accent,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                StatTile(
-                                    label = "Artists",
-                                    value = uniqueArtistsCount.toString(),
-                                    icon = Icons.AutoMirrored.Filled.TrendingUp,
-                                    tint = accent,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                StatTile(
-                                    label = "Songs",
-                                    value = playedTracks.size.toString(),
-                                    icon = Icons.Filled.MusicNote,
-                                    tint = accent,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                StatTile(
-                                    label = "Liked",
-                                    value = likedCount.toString(),
-                                    icon = Icons.Filled.Favorite,
-                                    tint = Color(0xFFFF4D6D),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                StatTile(
-                                    label = "Playlists",
-                                    value = playlistCount.toString(),
-                                    icon = Icons.Filled.LibraryMusic,
-                                    tint = accent,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                StatTile(
-                                    label = "Offline",
-                                    value = downloadCount.toString(),
-                                    icon = Icons.Filled.DownloadDone,
-                                    tint = Color(0xFF34C759),
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                            Text("${insights.dayPartMs[i] * 100 / total}%", Modifier.width(44.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                                style = MaterialTheme.typography.labelMedium, color = scheme.onSurface)
                         }
                     }
                 }
             }
 
-            // Spotlight #1 Song
-            val leadSong = topSongs.firstOrNull()
-            val leadTrack = topSongItems.firstOrNull()
-            if (leadSong != null && leadTrack != null) {
-                item(key = "top_song_spotlight") {
-                    MxSectionHeader(
-                        title = "Top replay",
-                        subtitle = "Your #1 most-played track"
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = heroBg,
-                        border = BorderStroke(1.dp, Color(0xFFFFD54F).copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .clickable { onPlayTrack(leadTrack, topSongItems) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ArtworkImage(
-                                url = leadSong.thumbnailUrl,
-                                contentDescription = leadSong.title,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.size(66.dp)
-                            )
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "#1 \u2022 ${if (leadSong.playCount == 1) "1 play" else "${leadSong.playCount} plays"}",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color(0xFFFFD54F)
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                com.example.ui.components.SongTitleWithExplicit(
-                                    title = leadSong.title,
-                                    isExplicit = leadSong.isExplicit,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Mx.ink
-                                )
-                                Text(
-                                    text = displayArtists(leadSong.artist),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Mx.mist,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
-                                )
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = accent
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PlayArrow,
-                                    contentDescription = "Play top song",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(8.dp).size(22.dp)
-                                )
-                            }
-                        }
+            item(key = "stats_tiles") {
+                Column(Modifier.padding(top = 5.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatTile("Plays", rawTotalPlays.toString(), Icons.Filled.PlayArrow, Modifier.weight(1f))
+                        StatTile("Songs", playedTracks.size.toString(), Icons.Filled.MusicNote, Modifier.weight(1f))
+                        StatTile("Artists", uniqueArtistsCount.toString(), Icons.AutoMirrored.Filled.TrendingUp, Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatTile("Liked", likedCount.toString(), Icons.Filled.Favorite, Modifier.weight(1f))
+                        StatTile("Playlists", playlistCount.toString(), Icons.Filled.LibraryMusic, Modifier.weight(1f))
+                        StatTile("Offline", downloadCount.toString(), Icons.Filled.DownloadDone, Modifier.weight(1f))
                     }
                 }
+            }
+
+            if (insights != null) {
+                item(key = "stats_insights_header") { StatsHeader("Your habits") }
+                item(key = "stats_insights") { StatsInsights(insights) }
             }
 
             if (topArtists.isNotEmpty()) {
-                item(key = "top_artists_header") {
-                    MxSectionHeader(
-                        title = "Top artists",
-                        subtitle = "Tap any artist to start their personalized radio"
+                item(key = "top_artists_header") { StatsHeader("Top artists") }
+                itemsIndexed(topArtists, key = { _, a -> "artist_${a.name}" }) { index, artist ->
+                    val imageContext = androidx.compose.ui.platform.LocalContext.current
+                    val image by androidx.compose.runtime.produceState(artist.artworkUrl, artist.name) {
+                        com.example.data.music.ArtistImages.find(imageContext, artist.name)?.let { value = it }
+                    }
+                    val progress by animateFloatAsState(
+                        if (animateBars) (artist.plays.toFloat() / maxArtistPlays).coerceIn(0.04f, 1f) else 0f,
+                        tween(600, easing = FastOutSlowInEasing), label = "artist_bar"
                     )
-                }
-                itemsIndexed(
-                    items = topArtists,
-                    key = { _, artist -> "artist_${artist.name}" }, contentType = { _, _ -> "StatsScreen_387" }
-                ) { index, artist ->
-                    val targetFraction = (artist.plays.toFloat() / maxArtistPlays.toFloat()).coerceIn(0.08f, 1f)
-                    val animatedFraction by animateFloatAsState(
-                        targetValue = if (animateBars) targetFraction else 0f,
-                        animationSpec = tween(durationMillis = 550 + index * 45, easing = FastOutSlowInEasing),
-                        label = "artist_bar_$index"
-                    )
-                    val sharePct = ((artist.plays.toFloat() / totalPlays.toFloat()) * 100f).roundToInt().coerceAtLeast(1)
-                    val rankTint = podiumColor(index, Mx.fog)
-
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = heroBg,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable { onPlayArtist(artist.name) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.width(28.dp)) {
+                    StatsRow(index, topArtists.size, { onPlayArtist(artist.name) }) {
+                        ArtworkImage(url = image, contentDescription = artist.name, decodeSizePx = 128, shape = CircleShape, modifier = Modifier.size(48.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "#${index + 1}",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = rankTint
+                                    artist.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                                    color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    if (artist.plays == 1) "1 play" else "${artist.plays} plays",
+                                    style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            val imageContext = androidx.compose.ui.platform.LocalContext.current
-                            val artistImage by androidx.compose.runtime.produceState(artist.artworkUrl, artist.name) {
-                                com.example.data.music.ArtistImages.find(imageContext, artist.name)?.let { value = it }
-                            }
-                            if (artistImage.isNotBlank()) {
-                                ArtworkImage(
-                                    url = artistImage,
-                                    contentDescription = artist.name,
-                                    decodeSizePx = 128,
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(40.dp)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = artist.name,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = Mx.ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f).mxMarquee()
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = buildString {
-                                            append(if (artist.plays == 1) "1 play" else "${artist.plays} plays")
-                                            append(" ($sharePct%)")
-                                            if (artist.estimatedSeconds >= 60L) {
-                                                append(" \u2022 ")
-                                                append(formatListeningDuration(artist.estimatedSeconds))
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Mx.mist
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(CircleShape)
-                                        .background(Mx.slabHigh)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(animatedFraction)
-                                            .fillMaxHeight()
-                                            .clip(CircleShape)
-                                            .background(if (index == 0) rankTint else accent)
-                                    )
-                                }
+                            Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(scheme.secondaryContainer)) {
+                                Box(Modifier.fillMaxWidth(progress).fillMaxHeight().clip(CircleShape).background(scheme.primary))
                             }
                         }
                     }
@@ -487,76 +276,21 @@ fun StatsScreen(
             }
 
             if (topSongs.isNotEmpty()) {
-                item(key = "top_songs_header") {
-                    MxSectionHeader(
-                        title = "Most played songs",
-                        subtitle = "Top ${topSongs.size} from your local play history"
-                    )
-                }
-                itemsIndexed(
-                    items = topSongs,
-                    key = { _, song -> "song_${song.videoId}" }, contentType = { _, _ -> "StatsScreen_489" }
-                ) { index, song ->
-                    val trackItem = topSongItems[index]
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onPlayTrack(trackItem, topSongItems) }
-                            .padding(horizontal = 16.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                item(key = "top_songs_header") { StatsHeader("Most played") }
+                itemsIndexed(topSongs, key = { _, song -> "song_${song.videoId}" }) { index, song ->
+                    StatsRow(index, topSongs.size, { onPlayTrack(topSongItems[index], topSongItems) }) {
                         Text(
-                            text = "${index + 1}",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = podiumColor(index, Mx.fog),
-                            modifier = Modifier.width(26.dp)
+                            "${index + 1}", Modifier.width(28.dp), style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold, color = if (index < 3) scheme.primary else scheme.onSurfaceVariant
                         )
-                        ArtworkImage(
-                            url = song.thumbnailUrl,
-                            contentDescription = song.title,
-                            shape = MxShape.cover,
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = song.title,
-                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = Mx.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
-                            )
-                            Text(
-                                text = displayArtists(song.artist),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Mx.mist,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
-                            )
+                        ArtworkImage(url = song.thumbnailUrl, contentDescription = song.title, shape = RoundedCornerShape(3.dp), modifier = Modifier.size(52.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(song.title, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(displayArtists(song.artist), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Mx.slabHigh
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (index == 0) Icons.Filled.PlayArrow else Icons.Filled.MusicNote,
-                                    contentDescription = null,
-                                    tint = podiumColor(index, accent),
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = if (song.playCount == 1) "1 play" else "${song.playCount} plays",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Mx.ink
-                                )
-                            }
-                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text("${song.playCount}\u00d7", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
                     }
                 }
             }
@@ -565,22 +299,48 @@ fun StatsScreen(
 }
 
 @Composable
-private fun PeriodChips(period: StatsPeriod, onChange: (StatsPeriod) -> Unit) {
+private fun StatsHeader(title: String) {
+    Text(
+        title, Modifier.padding(start = 8.dp, top = 18.dp, bottom = 8.dp),
+        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface
+    )
+}
+
+/** One row of a grouped list: large corners at the two ends, small ones in between. */
+@Composable
+private fun StatsRow(index: Int, count: Int, onClick: () -> Unit, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val top = if (index == 0) 24.dp else 6.dp
+    val bottom = if (index == count - 1) 24.dp else 6.dp
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(top, top, bottom, bottom))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
+
+/** Connected button group: the selected period turns into a full pill. */
+@Composable
+private fun PeriodChips(period: StatsPeriod, onChange: (StatsPeriod) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         StatsPeriod.values().forEach { p ->
             val on = p == period
-            Surface(
-                shape = CircleShape,
-                color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                modifier = Modifier.clickable { onChange(p) }
+            val corner by androidx.compose.animation.core.animateDpAsState(if (on) 20.dp else 8.dp, label = "period_corner")
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(corner))
+                    .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable { onChange(p) },
+                contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = p.label,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelLarge,
+                    p.label, style = MaterialTheme.typography.labelLarge, maxLines = 1,
                     color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                 )
             }
@@ -589,41 +349,13 @@ private fun PeriodChips(period: StatsPeriod, onChange: (StatsPeriod) -> Unit) {
 }
 
 @Composable
-private fun StatTile(
-    label: String,
-    value: String,
-    icon: ImageVector,
-    tint: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Mx.slabHigh.copy(alpha = 0.72f))
-            .padding(horizontal = 10.dp, vertical = 10.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-            color = Mx.ink,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.height(1.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = Mx.mist,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+private fun StatTile(label: String, value: String, icon: ImageVector, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier.clip(RoundedCornerShape(24.dp)).background(scheme.surfaceContainer).padding(16.dp)) {
+        Icon(icon, null, Modifier.size(20.dp), tint = scheme.primary)
+        Spacer(Modifier.height(10.dp))
+        Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = scheme.onSurface, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
     }
 }
 

@@ -34,11 +34,108 @@ object CanvasServices {
     @Volatile var spotifyLyricsEnabled: Boolean = true
 
     @Volatile private var spotifyProviderInstance: SpotifyCanvasProvider? = null
+    @Volatile private var appleProviderInstance: AppleMusicCanvasProvider? = null
+    private val artistEditorialMem = java.util.concurrent.ConcurrentHashMap<String, ArtistEditorialCacheEntry>()
+
+    private data class ArtistEditorialCacheEntry(val editorial: ArtistEditorial?, val fetchedAtMs: Long)
+    private const val ARTIST_EDITORIAL_CACHE_TTL_MS = 7L * 24 * 3600 * 1000
+    private const val ARTIST_EDITORIAL_MISS_TTL_MS = 3L * 24 * 3600 * 1000
+
+    /**
+     * Fetches the artist's own Apple Music editorial video/artwork (NOT a top song's motion artwork).
+     * Caches both positive hits and negative answers (no video), while ignoring transient errors so
+     * an offline visit never blanks the header for days (matching SimpMusic's ArtistViewModel).
+     */
+    suspend fun artistEditorial(context: Context, artistName: String): ArtistEditorial? {
+        val cleaned = artistName.trim()
+        if (cleaned.isBlank() || !animatedEnabled) return null
+        val key = cleaned.lowercase(java.util.Locale.ROOT)
+        val now = System.currentTimeMillis()
+        val mem = artistEditorialMem[key]
+        if (mem != null) {
+            val ttl = if (mem.editorial != null) ARTIST_EDITORIAL_CACHE_TTL_MS else ARTIST_EDITORIAL_MISS_TTL_MS
+            if (now - mem.fetchedAtMs <= ttl) return mem.editorial
+        }
+
+        val prefs = context.applicationContext.getSharedPreferences("artist_editorial_cache_v3", Context.MODE_PRIVATE)
+        val diskRaw = prefs.getString(key, null)
+        if (diskRaw != null) {
+            val parsed = runCatching {
+                val j = org.json.JSONObject(diskRaw)
+                val ts = j.optLong("ts", 0L)
+                val hasHit = j.optBoolean("hit", false)
+                val ttl = if (hasHit) ARTIST_EDITORIAL_CACHE_TTL_MS else ARTIST_EDITORIAL_MISS_TTL_MS
+                if (now - ts <= ttl) {
+                    val ed = if (hasHit) ArtistEditorial(
+                        artistName = j.optString("name", cleaned),
+                        squareVideoUrl = j.optString("sq").takeIf { it.isNotBlank() },
+                        tallVideoUrl = j.optString("tall").takeIf { it.isNotBlank() },
+                        wideVideoUrl = j.optString("wide").takeIf { it.isNotBlank() },
+                        heroImageUrl = j.optString("img").takeIf { it.isNotBlank() },
+                        logoUrl = j.optString("logo").takeIf { it.isNotBlank() },
+                        logoAccentHex = j.optString("logoHex").takeIf { it.isNotBlank() }
+                    ) else null
+                    ArtistEditorialCacheEntry(ed, ts)
+                } else null
+            }.getOrNull()
+            if (parsed != null) {
+                artistEditorialMem[key] = parsed
+                return parsed.editorial
+            }
+        }
+
+        resolver(context)
+        val apple = appleProviderInstance ?: return null
+        val result = apple.fetchArtistEditorial(cleaned)
+        if (result.isFailure) return mem?.editorial
+        val editorial = result.getOrNull()
+        val entry = ArtistEditorialCacheEntry(editorial, now)
+        artistEditorialMem[key] = entry
+        runCatching {
+            val j = org.json.JSONObject()
+                .put("ts", now)
+                .put("hit", editorial != null)
+            if (editorial != null) {
+                j.put("name", editorial.artistName)
+                j.put("sq", editorial.squareVideoUrl.orEmpty())
+                j.put("tall", editorial.tallVideoUrl.orEmpty())
+                j.put("wide", editorial.wideVideoUrl.orEmpty())
+                j.put("img", editorial.heroImageUrl.orEmpty())
+                j.put("logo", editorial.logoUrl.orEmpty())
+                j.put("logoHex", editorial.logoAccentHex.orEmpty())
+            }
+            prefs.edit().putString(key, j.toString()).apply()
+        }
+        return editorial
+    }
 
     /** Spotify lyrics for a song as LRC text, or null. Same login session and throttle as Canvas. */
     suspend fun spotifyLyricsLrc(context: Context, query: CanvasQuery): String? {
         resolver(context)
         return spotifyProviderInstance?.fetchLyricsLrc(query)
+    }
+
+    /** Why the last Spotify library read failed, or null. */
+    fun spotifyLibraryError(): String? = spotifyProviderInstance?.lastLibraryError
+
+    suspend fun spotifyPlaylists(context: Context): List<Pair<String, String>>? {
+        resolver(context)
+        return spotifyProviderInstance?.fetchMyPlaylists()
+    }
+
+    suspend fun spotifyPlaylistTracks(context: Context, id: String): SpotifyTrackList? {
+        resolver(context)
+        return spotifyProviderInstance?.fetchPlaylistTracks(id)
+    }
+
+    suspend fun spotifyLikedTracks(context: Context): SpotifyTrackList? {
+        resolver(context)
+        return spotifyProviderInstance?.fetchLikedTracks()
+    }
+
+    suspend fun spotifyArtist(context: Context, name: String): SpotifyArtistInfo? {
+        resolver(context)
+        return spotifyProviderInstance?.fetchArtist(name)
     }
 
     /** Mirrors the "Animated artwork" switch (Apple Music / Tidal loops). Needs no account. */
@@ -118,12 +215,13 @@ object CanvasServices {
                     AppleMusicCanvasProvider(
                         http, { creds.appleDeveloperToken }, { creds.storefront },
                         loadToken = { creds.appleWebToken }, saveToken = { creds.appleWebToken = it }
-                    )
+                    ).also { appleProviderInstance = it }
                 ) { animatedEnabled },
                 Gated(AppleMusicM8tecCanvasProvider(http)) { animatedEnabled },
                 Gated(TidalCanvasProvider(http, { creds.tidalToken }, { creds.countryCode })) { animatedEnabled }
             ),
-            cache = cache
+            cache = cache,
+            modeSuffix = { if (spotifyEnabled && session.cookie() != null) "|spotify_v2" else "" }
         )
     }
 

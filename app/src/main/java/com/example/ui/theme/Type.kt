@@ -1,64 +1,27 @@
 package com.example.ui.theme
 
 import androidx.compose.material3.Typography
-import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val PlusJakartaSansFamily: FontFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans_regular, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans_medium, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold),
-    Font(R.font.plus_jakarta_sans_extrabold, FontWeight.ExtraBold)
+/** Outfit: the one typeface of the app. Static weights, so Android 7 gets them too. */
+val OutfitFamily: FontFamily = FontFamily(
+    Font(R.font.outfit_regular, FontWeight.Normal),
+    Font(R.font.outfit_medium, FontWeight.Medium),
+    Font(R.font.outfit_semibold, FontWeight.SemiBold),
+    Font(R.font.outfit_bold, FontWeight.Bold),
+    Font(R.font.outfit_extrabold, FontWeight.ExtraBold)
 )
 
-/** Montserrat header typeface for all screen & section headers ("Good morning", Library, Create, etc.). */
-val MontserratFamily: FontFamily = FontFamily(
-    Font(R.font.montserrat_regular, FontWeight.Normal),
-    Font(R.font.montserrat_medium, FontWeight.Medium),
-    Font(R.font.montserrat_semibold, FontWeight.SemiBold),
-    Font(R.font.montserrat_bold, FontWeight.Bold),
-    Font(R.font.montserrat_extrabold, FontWeight.ExtraBold)
-)
-
-/** Material 3 Expressive variable Roboto Flex family across UI weights. */
-@OptIn(ExperimentalTextApi::class)
-val RobotoFlexFamily: FontFamily = FontFamily(
-    Font(
-        resId = R.font.roboto_flex,
-        weight = FontWeight.Normal,
-        variationSettings = FontVariation.Settings(FontVariation.weight(400))
-    ),
-    Font(
-        resId = R.font.roboto_flex,
-        weight = FontWeight.Medium,
-        variationSettings = FontVariation.Settings(FontVariation.weight(500))
-    ),
-    Font(
-        resId = R.font.roboto_flex,
-        weight = FontWeight.SemiBold,
-        variationSettings = FontVariation.Settings(FontVariation.weight(600))
-    ),
-    Font(
-        resId = R.font.roboto_flex,
-        weight = FontWeight.Bold,
-        variationSettings = FontVariation.Settings(FontVariation.weight(700))
-    ),
-    Font(
-        resId = R.font.roboto_flex,
-        weight = FontWeight.ExtraBold,
-        variationSettings = FontVariation.Settings(FontVariation.weight(800))
-    )
-)
-
-/** Old name, kept so any remaining reference still compiles. */
-val SyneFontFamily: FontFamily = PlusJakartaSansFamily
+// Older names, all the same face now.
+val PlusJakartaSansFamily: FontFamily = OutfitFamily
+val MontserratFamily: FontFamily = OutfitFamily
+val RobotoFlexFamily: FontFamily = OutfitFamily
+val SyneFontFamily: FontFamily = OutfitFamily
 
 private fun buildPulseTypography(headerFamily: FontFamily, bodyFamily: FontFamily): Typography = Typography(
     displayLarge = TextStyle(
@@ -196,11 +159,11 @@ fun getPulseTypography(useBoldFonts: Boolean, material3Ui: Boolean = false): Typ
 }
 
 // ---------------------------------------------------------------------------------------------
-// Legacy scale (system font). The floating navbar dock is wrapped in this so its labels, and the mini player
+// Legacy scale (sizes from before the redesign). The floating navbar dock is wrapped in this so its labels, and the mini player
 // inside it, look exactly as they did before the redesign.
 // ---------------------------------------------------------------------------------------------
 
-private val LegacyFamily: FontFamily = FontFamily.Default
+private val LegacyFamily: FontFamily = OutfitFamily
 
 private val LegacyPulseTypography = Typography(
     displayLarge = TextStyle(fontFamily = LegacyFamily, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 42.sp, letterSpacing = (-0.8).sp),

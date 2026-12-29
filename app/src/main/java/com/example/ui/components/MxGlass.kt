@@ -163,58 +163,30 @@ fun Modifier.glassCard(
 private val FrostSheen: Brush = Brush.verticalGradient(0f to Color.White.copy(alpha = 0.075f), 0.55f to Color.Transparent)
 private val FrostSheenLight: Brush = Brush.verticalGradient(0f to Color.White.copy(alpha = 0.55f), 0.7f to Color.Transparent)
 
-/** A round / pill control on glass (header buttons, chips): same recipe, a little brighter. */
+/** A round / pill button or chip: a flat, translucent Material 3 tonal fill. No rim, sheen or gradient. */
 fun Modifier.glassControl(shape: Shape, selected: Boolean = false, accent: Color = Color.Unspecified): Modifier = composed {
-    if (com.example.ui.theme.LocalMaterial3Ui.current) {
-        val scheme = MaterialTheme.colorScheme
-        return@composed this.clip(shape)
-            .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainerHighest)
+    val scheme = MaterialTheme.colorScheme
+    val fill = when {
+        selected -> scheme.primaryContainer.copy(alpha = 0.90f)
+        accent != Color.Unspecified -> accent.copy(alpha = 0.24f)
+        else -> scheme.secondaryContainer.copy(alpha = 0.62f)
     }
-    val tintSource = rememberGlassAccent()
-    val fixed = accent
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val fill = remember(onSurface, selected) {
-        Brush.verticalGradient(
-            listOf(
-                onSurface.copy(alpha = if (selected) 0.20f else 0.10f),
-                onSurface.copy(alpha = if (selected) 0.12f else 0.055f)
-            )
-        )
-    }
-    this
-        .clip(shape)
-        .background(fill)
-        .background(if (light) FrostSheenLight else FrostSheen)
-        .glassEdge(shape, { if (fixed == Color.Unspecified) tintSource() else fixed }, if (selected) 1.4f else 1f, light)
+    this.clip(shape).background(fill)
 }
 
-/**
- * Frosts what is behind a dialog / bottom-sheet window with the compositor's own blur (Android 12+, only when the
- * device allows cross-window blur). Call it first inside the sheet's content. Does nothing in solid (M3) material mode.
- */
-@Composable
-fun FrostedWindowBackdrop(radiusDp: Int = 28) {
-    val solid = LocalSolidMaterial.current
-    val caps = rememberDeviceCapabilities()
-    val view = androidx.compose.ui.platform.LocalView.current
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    androidx.compose.runtime.SideEffect {
-        val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window ?: return@SideEffect
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !solid && caps.canUseRenderEffectBlur &&
-            window.windowManager.isCrossWindowBlurEnabled
-        ) {
-            val px = with(density) { radiusDp.dp.roundToPx() }
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-            window.attributes = window.attributes.also { it.blurBehindRadius = px }
-            window.setBackgroundBlurRadius(px)
-        }
-    }
+/** The same button over artwork or video, where the icon is always white. */
+fun Modifier.m3MediaButton(shape: Shape): Modifier = composed {
+    val fill = androidx.compose.ui.graphics.lerp(Color.Black, MaterialTheme.colorScheme.primary, 0.28f)
+    this.clip(shape).background(fill.copy(alpha = 0.46f))
 }
 
-/** Sheet / dialog fill: translucent in glass mode (so the frost shows through), the normal opaque slab in M3 mode. */
+/** Sheets and dialogs are solid Material 3 now: nothing behind them is frosted. */
 @Composable
-fun frostedSlab(slab: Color): Color = if (LocalSolidMaterial.current) slab else slab.copy(alpha = 0.74f)
+fun FrostedWindowBackdrop() = Unit
+
+/** Sheet / dialog fill: always opaque, so the page behind never shows through. */
+@Composable
+fun frostedSlab(slab: Color): Color = slab.copy(alpha = 1f)
 
 private fun frostedStyle(glassShape: RoundedCornerShape, tintColor: Color, blurDp: Int): GlassStyle = GlassStyle.clear.then {
     shape(glassShape)

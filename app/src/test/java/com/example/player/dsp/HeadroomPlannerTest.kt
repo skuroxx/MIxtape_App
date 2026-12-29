@@ -19,8 +19,8 @@ class HeadroomPlannerTest {
 
     @Test
     fun normalisationCutsAndAutoEqPreampsCountAgainstTheBoost() {
-        // ReplayGain -6 dB and an AutoEq preamp of -4 dB leave room for a +6 dB EQ peak on top of the +12 preamp
-        val p = HeadroomPlanner.plan(gainDb = 12f - 6f - 4f, eqPeakBoostDb = 6f, effectsBoostDb = 0f)
+        // ReplayGain -6 dB and an AutoEq preamp of -4 dB already make room for a +6 dB EQ peak
+        val p = HeadroomPlanner.plan(gainDb = -6f - 4f, eqPeakBoostDb = 6f, effectsBoostDb = 0f)
         assertEquals(0f, p.trimDb, 0f)
     }
 
@@ -38,6 +38,15 @@ class HeadroomPlannerTest {
         assertTrue(HeadroomPlanner.plan(-20f, 0f, 0f).trimDb == 0f)
         assertTrue(HeadroomPlanner.plan(3f, -8f, -2f).trimDb == 0f)                   // negative inputs are not "boosts"
         assertEquals(-HeadroomPlanner.MAX_TRIM_DB, HeadroomPlanner.plan(30f, 24f, 24f).trimDb, 0f)
+    }
+
+    @Test
+    fun eqBoostBeyondTheAllowanceIsTakenOffTheGain() {
+        assertEquals(-5f, HeadroomPlanner.plan(0f, 8f, 0f).trimDb, 1e-6f)    // 8 - 3
+        assertEquals(0f, HeadroomPlanner.plan(0f, 3f, 0f).trimDb, 0f)
+        assertEquals(-3f, HeadroomPlanner.plan(-2f, 8f, 0f).trimDb, 1e-6f)   // 2 dB of room already there
+        // the preamp stays a loudness control: +5 dB of preamp is still +5 dB louder
+        assertEquals(-5f, HeadroomPlanner.plan(5f, 8f, 0f).trimDb, 1e-6f)
     }
 
     @Test

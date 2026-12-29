@@ -27,6 +27,14 @@ class AudioPipelineModelTest {
         assertEquals(PipelineSection.Kind.values().toList(), s.map { it.kind })
     }
 
+    @Test fun headroomAndSpeakerNoteAreReported() {
+        val d = PipelineSection.Kind.DSP
+        val s = buildAudioPipeline(opusOnSpeaker.copy(bypass = false, headroomTrimDb = -5f, routeLabel = "Phone speaker"))
+        assertEquals("-5.0 dB", s.value(d, "Auto headroom"))
+        assertEquals(true, s.first { it.kind == PipelineSection.Kind.OUTPUT }.rows.any { it.label == "Note" })
+        assertEquals("Not needed", buildAudioPipeline(opusOnSpeaker.copy(bypass = false, headroomTrimDb = 0f)).value(d, "Auto headroom"))
+    }
+
     @Test fun opusStreamMatchesTheReferenceScreens() {
         val s = buildAudioPipeline(opusOnSpeaker)
         val t = PipelineSection.Kind.TRACK
@@ -43,7 +51,7 @@ class AudioPipelineModelTest {
         assertEquals("None", s.value(r, "Type"))
         assertEquals("Passthrough", s.value(r, "Quality"))
         val d = PipelineSection.Kind.DSP
-        assertEquals("Float32", s.value(d, "PCM Format"))
+        assertEquals("Float32", s.value(d, "Decoder Output"))
         assertEquals("Bypassed", s.value(d, "EQ Preset"))
         assertEquals("AudioTrack", s.value(d, "Output API"))
         assertEquals("No \u2014 mixed by Android", s.value(d, "Bit-exact"))

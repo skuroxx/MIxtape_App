@@ -1,5 +1,7 @@
 package com.example.ui.settings
 
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,8 +49,13 @@ fun LibrarySettingsScreen(
     onImportPlaylist: ((String) -> Unit)? = null,
     onExportBackupJson: (suspend () -> String)? = null,
     onImportBackupJson: (suspend (String) -> Result<String>)? = null,
+    likedTracks: List<com.example.data.model.TrackItem> = emptyList(),
+    playlists: List<com.example.data.playlist.SavedPlaylist> = emptyList(),
+    onRemoveDuplicates: (String?, List<com.example.data.model.TrackItem>) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
+    var showDuplicates by remember { mutableStateOf(false) }
+    if (showDuplicates) DuplicateCleanerDialog(likedTracks, playlists, onRemoveDuplicates) { showDuplicates = false }
     var showImportDialog by remember { mutableStateOf(false) }
     var inputUrl by remember { mutableStateOf("") }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -123,6 +130,8 @@ fun LibrarySettingsScreen(
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 val treePicker = androidx.activity.compose.rememberLauncherForActivityResult(
                     androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
                 ) { uri ->
@@ -138,12 +147,16 @@ fun LibrarySettingsScreen(
                     onClick = { treePicker.launch(null) }
                 )
             }
+                }
+            }
 
             item {
                 SettingCategoryHeader(title = "Downloads & Offline")
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 val downloaded = com.example.download.TrackDownloads.downloads.collectAsState().value.values
                 val downloadedMb = downloaded.sumOf { it.sizeBytes } / 1048576.0
                 SettingRow(
@@ -152,8 +165,7 @@ fun LibrarySettingsScreen(
                     leadingIcon = Icons.Default.Download
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Download over Wi-Fi only",
                     description = "New downloads wait for an unmetered network instead of using mobile data",
@@ -162,8 +174,7 @@ fun LibrarySettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(downloadWifiOnly = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 val limits = listOf(0.5f, 1.0f, 2.0f, 5.0f, 10.0f)
                 val nextLimit = limits[(limits.indexOf(settings.cacheLimitGb) + 1).coerceAtLeast(0) % limits.size]
                 SettingRow(
@@ -180,8 +191,7 @@ fun LibrarySettingsScreen(
                     }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Cache liked songs",
                     description = "Keeps your newest liked songs saved in the offline cache so they keep playing on a bad connection. Only on Wi-Fi / unmetered networks; uses the cache limit above.",
@@ -190,8 +200,7 @@ fun LibrarySettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(cacheLikedSongs = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Cache Top 25 Most Played + Liked on Wi-Fi",
                     description = "Smart rule: keep your 25 most played songs & favorites pre-cached automatically over Wi-Fi",
@@ -200,12 +209,16 @@ fun LibrarySettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(cacheTopPlayedSongs = it)) }
                 )
             }
+                }
+            }
 
             item {
                 SettingCategoryHeader(title = "Local Files & Storage")
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Include Local Audio Files",
                     description = "Adds an \"On this device\" playlist with the songs stored on your phone: FLAC, WAV, ALAC, MP3, AAC, OGG (Library > Playlists)",
@@ -221,8 +234,7 @@ fun LibrarySettingsScreen(
                     }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingRow(
                     title = "Custom Download Folder",
                     description = "Android/data/<app>/files/Music/Mixtape",
@@ -236,12 +248,16 @@ fun LibrarySettingsScreen(
                     }
                 )
             }
+                }
+            }
 
             item {
                 SettingCategoryHeader(title = "Playlist Import")
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingRow(
                     title = "Import Spotify & YT Music Playlist",
                     description = "Paste a Spotify or YouTube Music playlist link to import all tracks into your queue",
@@ -256,43 +272,47 @@ fun LibrarySettingsScreen(
                     }
                 )
             }
-
-            item {
-                SettingCategoryHeader(title = "YouTube Sync")
+                }
             }
 
-            item {
-                // The switch only means something with a signed-in account: without one it is locked and shown off
-                // (the saved choice is kept, so sync resumes by itself after signing in).
-                val ytAccount by com.example.account.YouTubeAccountSession.get(context).state.collectAsState()
-                val ytSignedIn = ytAccount.signedIn
-                SettingSwitchRow(
-                    title = "Sync with YouTube",
-                    description = if (ytSignedIn) {
-                        "Hearts and finished listens you make here are sent to your account, and your YouTube liked songs are added to Liked. Songs are never removed from Liked by this."
-                    } else {
-                        "Sign in to YouTube first to turn this on."
-                    },
-                    leadingIcon = Icons.Default.Sync,
-                    checked = settings.syncYouTube && ytSignedIn,
-                    enabled = ytSignedIn,
-                    disabledReason = "Sign in to YouTube Music first.",
-                    onCheckedChange = { onUpdateSettings(settings.copy(syncYouTube = it)) }
-                )
-            }
+            item { SettingCategoryHeader(title = "New music & cleanup") }
 
             item {
-                val sync by com.example.data.sync.YtSyncQueue.status.collectAsState()
-                val ytAccountNow by com.example.account.YouTubeAccountSession.get(context).state.collectAsState()
-                val ytSignedInNow = ytAccountNow.signedIn
-                val line = sync.error ?: if (sync.pending > 0) "${sync.pending} change(s) waiting to reach YouTube. They are kept and retried." else null
-                if (settings.syncYouTube && ytSignedInNow && line != null) {
-                    Text(
-                        text = line,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (sync.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-                    )
+                var alerts by remember { mutableStateOf(com.example.update.ReleaseAlerts.isEnabled(context)) }
+                val askNotifications = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+                ) { }
+                fun ask() {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("New release alerts", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "At most one notification a week, about artists you play often",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            androidx.compose.material3.Switch(
+                                checked = alerts,
+                                onCheckedChange = {
+                                    alerts = it
+                                    com.example.update.ReleaseAlerts.setEnabled(context, it)
+                                    if (it) ask()
+                                }
+                            )
+                        }
+                        androidx.compose.material3.TextButton(
+                            onClick = { showDuplicates = true },
+                            modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
+                        ) { Text("Find duplicate songs") }
+                    }
                 }
             }
 
@@ -301,6 +321,8 @@ fun LibrarySettingsScreen(
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingRow(
                     title = "Export Backup (.mixtape.json)",
                     description = "Save Playlists, Liked Songs, Listening Stats, Per-Song EQ, and Settings to a portable file (never includes account cookies)",
@@ -315,8 +337,7 @@ fun LibrarySettingsScreen(
                     }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingRow(
                     title = "Restore from Backup",
                     description = "Import and merge playlists, likes, play counts, and visual/audio preferences from a .mixtape JSON file",
@@ -331,22 +352,24 @@ fun LibrarySettingsScreen(
                     }
                 )
             }
+                }
+            }
 
             item { SettingCategoryHeader(title = "Clear cache") }
 
             // One row per cache, each with its size and a confirmation. The last row clears all of them.
             val cacheRows = listOf(
-                Triple(com.example.cache.AppCaches.Category.PLAYER, "Clear Player cache", "Pre-buffered audio. The song playing and the next one are kept."),
-                Triple(com.example.cache.AppCaches.Category.CANVAS, "Clear Canvas cache", "Canvas and animated-artwork videos, and remembered canvas lookups."),
-                Triple(com.example.cache.AppCaches.Category.THUMBNAILS, "Clear Thumbnail cache", "Cached album artwork."),
-                Triple(com.example.cache.AppCaches.Category.TEMP, "Clear Everything above and temporary files", "Downloads and playlists are kept.")
+                Triple(com.example.cache.AppCaches.Category.PLAYER, "Player cache", "Pre-buffered audio. The song playing and the next one are kept."),
+                Triple(com.example.cache.AppCaches.Category.CANVAS, "Canvas cache", "Canvas and animated-artwork videos, and remembered canvas lookups."),
+                Triple(com.example.cache.AppCaches.Category.THUMBNAILS, "Thumbnail cache", "Cached album artwork."),
+                Triple(com.example.cache.AppCaches.Category.TEMP, "Everything above and temporary files", "Downloads and playlists are kept.")
             )
             cacheRows.forEach { (category, label, blurb) ->
                 item(key = "clear_cache_${category.name}") {
                     val isAll = category == com.example.cache.AppCaches.Category.TEMP
                     val size = if (isAll) cacheSizes.values.sum() else (cacheSizes[category] ?: 0L)
                     SettingRow(
-                        title = label,
+                        title = "Clear $label",
                         description = "$blurb Used: ${com.example.cache.AppCaches.formatMb(size)}.",
                         leadingIcon = Icons.Default.CleaningServices,
                         onClick = { pendingCacheClear = category },

@@ -23,7 +23,7 @@ data class UserSettings(
     val themeMode: String = "AMOLED", // "System", "Light", "Dark", "AMOLED"
     val dynamicWallpaperEnabled: Boolean = true,
     /** Rounded card + AppleMusicMesh gradient post-processing on lock screen & notification media artwork. */
-    val selectedPalette: String = "Cobalt",
+    val selectedPalette: String = "Midnight Blue",
     val albumArtExtractionEnabled: Boolean = true,
     val tactileHapticsEnabled: Boolean = true,
     val useBoldFonts: Boolean = true,
@@ -64,6 +64,14 @@ data class UserSettings(
     val soundPreampDb: Float = 0f,
     /** Pure Direct: bypass EQ, preamp, normalisation and software volume. */
     val soundPureDirect: Boolean = false,
+    /** Studio Clarity tone on top of the EQ. */
+    val soundStudioClarity: Boolean = false,
+    /** 0.5 gentle, 1 standard, 1.6 strong. */
+    val soundClarityStrength: Float = 1f,
+    /** Ask JioSaavn (up to 320 kbps AAC) before YouTube. Off: JioSaavn only when YouTube fails. */
+    val soundPreferJioSaavn: Boolean = true,
+    /** A [com.example.audio.eq.BassPunch] name. */
+    val soundBassPunch: String = "OFF",
     /** Original Quality: temporary non-destructive bypass of processing without altering saved profiles or preferences. */
     val soundOriginalQuality: Boolean = false,
     /** Route audio to a connected USB DAC / USB headset automatically. */
@@ -197,8 +205,12 @@ data class UserSettings(
     /** Audio-reactive ambient visualizer behind Now Playing & Lyrics when no Canvas video is active. */
     /** User-chosen local video URI (content://) used as a fallback/offline Now Playing loop background. */
     val customCanvasVideoUri: String = "",
-    /** Squircle shape artwork with no rotation or spinning in mini player. */
-    val miniPlayerSquircle: Boolean = true,
+    /** Square (3 dp) mini player artwork. Off = circle, the default. */
+    val miniPlayerSquircle: Boolean = false,
+    /** Mini player cover fills the end of the bar; off = it sits inside with a margin. */
+    val miniPlayerEdgeArt: Boolean = true,
+    /** A [MiniSeekStyle] name: how song progress is drawn on the mini player. */
+    val miniSeekStyle: String = MiniSeekStyle.OFF.name,
     /** Reopen the last queue + song at the spot where it was left (shown paused; Play continues from there). */
     val resumeLastSession: Boolean = true,
     /** Continue by itself when a phone call, alarm or another app's prompt ends. */
@@ -212,6 +224,17 @@ const val ENTRY_EXPERIENCE_CANVAS_LOGIN = "canvas_login"
 const val ENTRY_EXPERIENCE_ANIMATED_ARTWORK = "animated_artwork"
 
 /** Authentic session state derived strictly from real credentials and persisted guest preference. */
+enum class MiniSeekStyle(val label: String, val blurb: String) {
+    OFF("Off", "No progress on the mini player"),
+    RING("Wavy ring", "A wave all the way around the cover"),
+    HALF_RING("Half ring", "A wave down the outer side of the cover"),
+    LINE("Bottom line", "A straight bar along the bottom that you can drag");
+
+    companion object {
+        fun from(name: String): MiniSeekStyle = entries.firstOrNull { it.name == name } ?: OFF
+    }
+}
+
 enum class AppAuthMode {
     /** User has not yet picked Canvas Login or No-Login Guest mode on first launch. */
     UNDECIDED,

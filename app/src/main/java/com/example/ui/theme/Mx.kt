@@ -70,8 +70,7 @@ object Mx {
 
 /**
  * Corner radii follow hierarchy: the bigger and more important the surface, the rounder it is.
- * The whole scale sits between 12 and 24 dp (steps of 4): cover 12, control 16, coverLarge 16, slab 20, hero and
- * sheet 24. Pills are fully round.
+ * Artwork is always 3 dp (cover, coverLarge). Surfaces: control 16, slab 20, hero and sheet 24. Pills are fully round.
  */
 object MxShape {
     /** Small controls. */
@@ -81,10 +80,10 @@ object MxShape {
     val compact = RoundedCornerShape(12.dp)
 
     /** Small album art in lists and rows. */
-    val cover = RoundedCornerShape(12.dp)
+    val cover = RoundedCornerShape(3.dp)
 
     /** Cover art on shelves and grids. */
-    val coverLarge = RoundedCornerShape(16.dp)
+    val coverLarge = RoundedCornerShape(3.dp)
 
     /** Text fields and non-pill buttons. */
     val control = RoundedCornerShape(16.dp)

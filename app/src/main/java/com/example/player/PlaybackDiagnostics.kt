@@ -52,6 +52,9 @@ object PlaybackDiagnostics {
     private val audioErrors = AtomicInteger()
 
     /** The AudioTrack that is really playing: encoding is a Media3 C.ENCODING_* value, 0 = none yet. */
+    /** Which service each song's stream came from, as resolved this run. */
+    val streamSources = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     @Volatile var audioTrackEncoding: Int = 0
         private set
     @Volatile var audioTrackSampleRate: Int = 0

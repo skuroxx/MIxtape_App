@@ -120,6 +120,10 @@ private class FastFailLoadErrorHandlingPolicy :
         }
         return super.getRetryDelayMsFor(loadErrorInfo).coerceAtMost(2_500L)
     }
+
+    // Short signal drops are ridden out by the loader while the buffer keeps playing, instead of surfacing as an
+    // error and a restart of the stream. Refused URLs still fail at once (TIME_UNSET above).
+    override fun getMinimumLoadableRetryCount(dataType: Int): Int = 6
 }
 
 /** Longest a call / interruption is watched before giving up on automatic resume. */
@@ -295,7 +299,11 @@ class MusicPlaybackService : MediaSessionService() {
                 )
             }
             when (result) {
-                AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> AudioFocusCoordinator.RequestResult.GRANTED
+                AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+                    // A fresh grant sends no AUDIOFOCUS_GAIN callback, so clear any duck left over from before.
+                    eventListener?.onAudioDuckChanged(1f)
+                    AudioFocusCoordinator.RequestResult.GRANTED
+                }
                 AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> AudioFocusCoordinator.RequestResult.DELAYED
                 else -> AudioFocusCoordinator.RequestResult.FAILED
             }

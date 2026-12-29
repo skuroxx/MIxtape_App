@@ -174,7 +174,8 @@ class FallbackStreamResolver(
     private fun buildQueries(r: FallbackRequest): List<String> {
         val title = FallbackRanker.stripDecorations(r.title)
         val artist = FallbackRanker.primaryArtist(r.artist)
-        return listOf("$artist $title".trim(), "$artist $title audio".trim()).distinct().filter { it.isNotBlank() }
+        // Prefer studio audio uploads over music videos so fallback playback stays synced with lyrics.
+        return listOf("$artist $title audio".trim(), "$artist $title".trim()).distinct().filter { it.isNotBlank() }
     }
 
     private companion object {

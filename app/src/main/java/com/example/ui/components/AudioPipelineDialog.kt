@@ -1,18 +1,14 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -21,11 +17,11 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,22 +31,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.LocalMusic
 import com.example.data.model.PlaybackState
 import com.example.data.model.TrackItem
+import com.example.player.PIPELINE_UNKNOWN
 import com.example.player.AudioPipelineInput
 import com.example.player.GainOwnership
 import com.example.player.PipelineSection
@@ -60,7 +53,6 @@ import com.example.player.buildAudioPipeline
 import com.example.player.dsp.DspDiagnostics
 import com.example.player.dsp.OutputRouter
 import com.example.player.usb.UsbDirectConfig
-import com.example.ui.theme.Mx
 import kotlinx.coroutines.delay
 
 /**
@@ -99,6 +91,19 @@ fun AudioPipelineDialog(
         buildAudioPipeline(
             AudioPipelineInput(
                 isLocal = LocalMusic.isLocal(track.videoId),
+                sourceName = com.example.player.PlaybackDiagnostics.streamSources[track.videoId] ?: PIPELINE_UNKNOWN,
+                toneStages = buildList {
+                    val config = SoundEngine.config.value
+                    if (config.studioClarity) add("Studio Clarity")
+                    if (config.bassPunch != com.example.audio.eq.BassPunch.OFF) add("Bass Punch")
+                },
+                stereoStages = buildList {
+                    val extras = com.example.player.PlaybackExtras.values
+                    if (!SoundEngine.config.value.direct) {
+                        if (extras.mono) add("Mono") else if (extras.crossfeed) add("Crossfeed")
+                        if (extras.balance != 0f) add("Balance")
+                    }
+                },
                 badge = badge,
                 bitrateKbps = bitrate,
                 streamRateHz = rate,
@@ -111,6 +116,7 @@ fun AudioPipelineDialog(
                 autoEqName = published?.autoEqName,
                 customBands = published?.customBands ?: 0,
                 gainDb = gain?.let { it.normalizationDb + it.preampDb },
+                headroomTrimDb = published?.headroomTrimDb,
                 limiterReductionDb = if (stats.mixPermille > 0L) stats.limiterReductionDb.toFloat() else null,
                 usbDirect = usbDirect,
                 bitPerfectEngaged = bitPerfect.isEngaged(),
@@ -120,60 +126,56 @@ fun AudioPipelineDialog(
                 routeLabel = route.kind.label,
                 deviceName = route.activeDeviceName,
                 atmosLabel = com.example.player.atmos.AtmosPlaybackEngine.pipelineLabel()
-            )
+            ).let { input ->
+                val mode = com.example.player.aaudio.AAudioConfig.activeMode
+                // AAudio takes the samples before any of the app's processing
+                if (mode == null) input
+                else input.copy(
+                    aaudioMode = mode, outputRateHz = 0, bypass = true, toneStages = emptyList(), stereoStages = emptyList(),
+                    limiterReductionDb = null
+                )
+            }
         )
     }
 
-    val ink = Mx.ink
-    val mist = Mx.mist
-    val line = Mx.hairline
+    // solid theme colours, forced opaque so nothing behind the dialog shows through
+    val scheme = MaterialTheme.colorScheme
+    val panel = scheme.surface.copy(alpha = 1f)
+    val card = scheme.surfaceVariant.copy(alpha = 1f)
+    val ink = scheme.onSurface
+    val mist = scheme.onSurfaceVariant
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            color = Mx.slab,
+            color = panel,
             contentColor = ink,
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp)
                 .testTag("audio_pipeline_dialog")
         ) {
-            Column(modifier = Modifier.padding(top = 20.dp)) {
+            Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    "Audio Pipeline",
-                    style = MaterialTheme.typography.titleLarge,
+                    "Audio pipeline",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = ink,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
-                )
-                Text(
-                    "Live signal path, decoder to output",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = mist,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(start = 4.dp, bottom = 12.dp)
                 )
                 Column(
                     modifier = Modifier
-                        .heightIn(max = 520.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp, vertical = 12.dp)
-                        // the vertical rail the section icons sit on
-                        .drawBehind {
-                            val x = 16.dp.toPx()
-                            drawLine(line, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.5.dp.toPx())
-                        }
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    sections.forEachIndexed { index, section ->
-                        if (index > 0) {
-                            Box(Modifier.fillMaxWidth().padding(start = 44.dp, top = 12.dp, bottom = 12.dp).height(1.dp).background(line))
-                        }
-                        PipelineSectionBlock(section, ink, mist)
-                    }
+                    sections.forEach { section -> PipelineSectionBlock(section, card, ink, mist) }
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(line))
-                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                    Text("Done", style = MaterialTheme.typography.titleMedium, color = ink)
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(48.dp),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Text("Done", style = MaterialTheme.typography.titleMedium)
                 }
             }
         }
@@ -181,24 +183,32 @@ fun AudioPipelineDialog(
 }
 
 @Composable
-private fun PipelineSectionBlock(section: PipelineSection, ink: androidx.compose.ui.graphics.Color, mist: androidx.compose.ui.graphics.Color) {
-    Row(verticalAlignment = Alignment.Top) {
-        Box(
-            modifier = Modifier.size(32.dp).background(Mx.slab, CircleShape).border(1.dp, Mx.hairline, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
+private fun PipelineSectionBlock(section: PipelineSection, card: Color, ink: Color, mist: Color) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(card, RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(sectionIcon(section.kind), contentDescription = null, tint = mist, modifier = Modifier.size(18.dp))
+            Text(
+                section.title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = ink,
+                modifier = Modifier.padding(start = 8.dp)
+            )
         }
-        Column(modifier = Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(section.title, style = MaterialTheme.typography.labelLarge, color = mist)
-            section.rows.forEach { row ->
+        section.rows.forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(row.label, style = MaterialTheme.typography.bodyMedium, color = mist, modifier = Modifier.weight(0.4f))
                 Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(row.label + ": ") }
-                        append(row.value)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = ink
+                    row.value,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = ink,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(0.6f)
                 )
             }
         }

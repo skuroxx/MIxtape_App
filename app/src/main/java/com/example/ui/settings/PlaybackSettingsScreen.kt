@@ -63,40 +63,65 @@ fun PlaybackSettingsScreen(
             contentPadding = PaddingValues(vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+
             item {
                 SettingCategoryHeader(title = "Streaming quality")
             }
 
             // The real stream profiles: what YouTube Music serves, picked by the resolver at play time.
             item {
+                SettingGroup {
+                    SettingSlot {
+                // High stream = JioSaavn 320 kbps; the rest play YouTube's own audio
+                val highStream = StreamChoice("High stream", "320 kbps, falls back to YouTube if the song isn't found", AudioQualityProfile.HIGH, true)
+                val choices = listOf(highStream) + AudioQualityProfile.menuChoices(audioQuality).map {
+                    StreamChoice(
+                        "YouTube ${it.displayName}",
+                        if (it == AudioQualityProfile.HIGH) "Best YouTube audio" else it.subtitle,
+                        it,
+                        false
+                    )
+                }
+                val current = if (audioQuality == AudioQualityProfile.HIGH && settings.soundPreferJioSaavn) highStream
+                    else choices.first { !it.saavn && it.profile == audioQuality }
                 SettingDropdownRow(
                     title = "Stream quality",
-                    description = if (settings.soundOriginalQuality) {
-                        "Temporarily using Max quality while Original quality is on (saved: ${audioQuality.displayName})"
-                    } else {
-                        audioQuality.subtitle
-                    },
+                    description = if (settings.soundOriginalQuality) "Temporarily using max quality while Original quality is on"
+                        else current.subtitle,
                     leadingIcon = Icons.Default.HighQuality,
-                    options = AudioQualityProfile.entries.toList(),
-                    selected = audioQuality,
-                    optionLabel = { it.displayName },
+                    options = choices,
+                    selected = current,
+                    optionLabel = { it.label },
                     optionSubtitle = { it.subtitle },
-                    onSelect = onSelectAudioQuality,
+                    onSelect = {
+                        onUpdateSettings(settings.copy(soundPreferJioSaavn = it.saavn))
+                        onSelectAudioQuality(it.profile)
+                    },
                     enabled = !settings.soundOriginalQuality,
                     disabledReason = "Turn off Original quality in Sound & EQ first."
                 )
             }
-
-            item {
+                    SettingSlot {
+                val download = AudioQualityProfile.fromId(settings.downloadQuality)
+                SettingDropdownRow(
+                    title = "Download quality",
+                    description = download.subtitle,
+                    leadingIcon = Icons.Default.HighQuality,
+                    options = AudioQualityProfile.menuChoices(download),
+                    selected = download,
+                    optionLabel = { it.displayName },
+                    optionSubtitle = { it.subtitle },
+                    onSelect = { onUpdateSettings(settings.copy(downloadQuality = it.id)) }
+                )
+            }
+                    SettingSlot {
                 SettingRow(
                     title = "Now playing",
                     description = if (activeFormat.isNotBlank()) activeFormat else "Play a song to see the exact stream format (codec, bitrate)",
                     leadingIcon = Icons.Default.GraphicEq
                 )
             }
-
-            // The Original quality switch lives in Sound & EQ > Audio mode (one place, not two).
-            item {
+                    SettingSlot {
                 SettingRow(
                     title = "Original quality",
                     description = if (settings.soundOriginalQuality) "On: stream quality, crossfade, loudness, volume and effects are bypassed. Tap to open the switch in Sound & EQ."
@@ -112,14 +137,22 @@ fun PlaybackSettingsScreen(
                     }
                 )
             }
+                }
+            }
 
             item { SettingCategoryHeader(title = "Dolby Atmos") }
 
-            item { AtmosSettingsSection(settings = settings, onUpdateSettings = onUpdateSettings) }
+            item {
+                SettingGroup {
+                    SettingSlot { AtmosSettingsSection(settings = settings, onUpdateSettings = onUpdateSettings) }
+                }
+            }
 
             item { SettingCategoryHeader(title = "Audio mode") }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 // Bit-perfect implies Pure Direct: show it on and lock it, but never overwrite the saved choice
                 SettingSwitchRow(
                     title = "Pure Direct",
@@ -132,8 +165,7 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(soundPureDirect = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 val usb by com.example.player.SoundEngine.usbDac.collectAsState()
                 SettingSwitchRow(
                     title = "USB DAC output",
@@ -144,8 +176,7 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(soundPreferUsbDac = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 val usb by com.example.player.SoundEngine.usbDac.collectAsState()
                 val supported = android.os.Build.VERSION.SDK_INT >= 34
                 SettingSwitchRow(
@@ -162,8 +193,7 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(bitPerfectDac = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 val context = androidx.compose.ui.platform.LocalContext.current
                 val status by com.example.player.usb.UsbDirectConfig.status.collectAsState()
                 val supported = android.os.Build.VERSION.SDK_INT >= 29
@@ -187,9 +217,22 @@ fun PlaybackSettingsScreen(
                     }
                 )
             }
+                    if (settings.usbDirectOutput) SettingSlot {
+                SettingSwitchRow(
+                    title = "Native DSD over PCM (DoP)",
+                    description = "Only for DACs that support DoP. The volume buttons do not work during DSD: set the level on the DAC first.",
+                    leadingIcon = Icons.Default.HighQuality,
+                    checked = com.example.playback.dsd.Dop.enabledForUi,
+                    onCheckedChange = { com.example.playback.dsd.Dop.set(it) }
+                )
+            }
+                }
+            }
 
             if (settings.usbDirectOutput) {
-                item {
+            item {
+                SettingGroup {
+                    SettingSlot {
                     SettingSliderRow(
                         title = "Direct USB buffer",
                         description = "Larger buffers survive busy phones and fussy DACs; smaller ones react faster to pause and seek.",
@@ -201,7 +244,7 @@ fun PlaybackSettingsScreen(
                         onValueChangeFinished = { onUpdateSettings(settings.copy(usbDirectBufferMs = com.example.player.usb.UsbDirectConfig.normalizeBufferMs(it.toInt()))) }
                     )
                 }
-                item {
+                    SettingSlot {
                     SettingSwitchRow(
                         title = "Fixed volume (full scale)",
                         description = if (settings.usbDirectFixedVolume) "Sends full-scale audio and leaves volume to the DAC. This can be very loud: lower the DAC or amp first."
@@ -211,11 +254,71 @@ fun PlaybackSettingsScreen(
                         onCheckedChange = { onUpdateSettings(settings.copy(usbDirectFixedVolume = it)) }
                     )
                 }
+                }
+            }
+            }
+
+            item { SettingCategoryHeader(title = "Headphones & network") }
+
+            item {
+                val extras = com.example.player.PlaybackExtras.values
+                fun save(v: com.example.player.PlaybackExtras.Values) = com.example.player.PlaybackExtras.set(v)
+                SettingGroup {
+                    SettingSlot {
+                        SettingSwitchRow(
+                            title = "Crossfeed",
+                            description = "Blends a little of each side into the other, for headphones",
+                            checked = extras.crossfeed,
+                            onCheckedChange = { save(extras.copy(crossfeed = it)) }
+                        )
+                    }
+                    SettingSlot {
+                        SettingSwitchRow(
+                            title = "Mono audio",
+                            description = "Same sound in both ears",
+                            checked = extras.mono,
+                            onCheckedChange = { save(extras.copy(mono = it)) }
+                        )
+                    }
+                    SettingSlot {
+                        androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            val percent = kotlin.math.abs(extras.balance * 100).toInt()
+                            androidx.compose.material3.Text(
+                                "Balance: " + if (percent == 0) "Centre" else "$percent% " + if (extras.balance < 0) "left" else "right",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            androidx.compose.material3.Slider(
+                                value = extras.balance,
+                                // snaps to the centre so it is easy to get back to
+                                onValueChange = { save(extras.copy(balance = if (kotlin.math.abs(it) < 0.05f) 0f else it)) },
+                                valueRange = -1f..1f
+                            )
+                        }
+                    }
+                    SettingSlot {
+                        SettingSwitchRow(
+                            title = "Weak network fallback",
+                            description = "If High keeps buffering, continue at Normal for a while",
+                            checked = extras.weakNetworkFallback,
+                            onCheckedChange = { save(extras.copy(weakNetworkFallback = it)) }
+                        )
+                    }
+                    SettingSlot {
+                        SettingSwitchRow(
+                            title = "Preload next songs on Wi-Fi",
+                            description = "Keeps the next three songs ready for patchy signal",
+                            checked = extras.deepPreload,
+                            onCheckedChange = { save(extras.copy(deepPreload = it)) }
+                        )
+                    }
+                }
             }
 
             item { SettingCategoryHeader(title = "Output format") }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Hi-res output (32-bit float)",
                     description = if (settings.soundOriginalQuality) "Requested by Original quality while it is on. Your own choice is kept."
@@ -227,6 +330,8 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(soundHiResOutput = it)) }
                 )
             }
+                }
+            }
 
             item {
                 OutputFormatStatusCard(requested = settings.soundHiResOutput, originalQuality = settings.soundOriginalQuality)
@@ -235,6 +340,8 @@ fun PlaybackSettingsScreen(
             item { SettingCategoryHeader(title = "Volume & loudness") }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingSliderRow(
                     title = "Player volume",
                     description = offWhile ?: "Master gain inside Mixtape, on top of the phone volume",
@@ -248,8 +355,7 @@ fun PlaybackSettingsScreen(
                     disabledReason = "Turn off " + com.example.audio.eq.BypassModes.labels(modes) + " (Sound & EQ) first."
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Audio Normalization (ReplayGain / EBU R128)",
                     description = offWhile ?: "Keep loudness consistent between quiet lossless masters and loud releases without squashing dynamics",
@@ -260,9 +366,13 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(audioNormalization = it)) }
                 )
             }
+                }
+            }
 
             if (settings.audioNormalization) {
-                item {
+            item {
+                SettingGroup {
+                    SettingSlot {
                     val targets = listOf(-14, -16, -18)
                     SettingDropdownRow(
                         title = "Target loudness level",
@@ -276,11 +386,15 @@ fun PlaybackSettingsScreen(
                         disabledReason = "Turn off " + com.example.audio.eq.BypassModes.labels(modes) + " (Sound & EQ) first."
                     )
                 }
+                }
+            }
             }
 
             item { SettingCategoryHeader(title = "Transitions") }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingSliderRow(
                     title = "Crossfade",
                     description = offWhile ?: "Simultaneously fades out the ending track while blending in the next track for a seamless overlap. Dolby Atmos tracks can't be blended, so they always play gapless instead.",
@@ -294,8 +408,7 @@ fun PlaybackSettingsScreen(
                     disabledReason = "Turn off " + com.example.audio.eq.BypassModes.labels(modes) + " (Sound & EQ) first."
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingDropdownRow(
                     title = "Crossfade curve",
                     description = when {
@@ -312,8 +425,7 @@ fun PlaybackSettingsScreen(
                     disabledReason = if (direct) "Turn off " + com.example.audio.eq.BypassModes.labels(modes) + " (Sound & EQ) first." else "Set Crossfade above 0 seconds first."
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "DJ-style transition",
                     description = when {
@@ -332,12 +444,16 @@ fun PlaybackSettingsScreen(
                     }
                 )
             }
+                }
+            }
 
             item {
                 SettingCategoryHeader(title = "Queue & Autoplay")
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Autoplay Similar Songs",
                     description = "When the current queue finishes, seamlessly discover and play related tracks based on previous songs",
@@ -346,8 +462,7 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(autoplaySimilarSongs = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Auto-Clear Played Songs from Queue",
                     description = "Automatically remove completed songs from the queue as you listen so only upcoming tracks remain",
@@ -356,8 +471,7 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(autoClearPlayedTracks = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Shuffle Unplayed First",
                     description = "Shuffle plays every song once before any song repeats",
@@ -366,8 +480,7 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(shuffleUnplayedFirst = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Background Playback",
                     description = "Keep playing when you leave the app or lock the screen. Off: music pauses as soon as you leave the app. Swiping the app away from Recents always stops playback.",
@@ -376,8 +489,7 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(backgroundPlayback = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Resume Last Song on Start",
                     description = "Reopen the last queue and song at the spot where you left it. Press play to continue.",
@@ -386,9 +498,7 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(resumeLastSession = it)) }
                 )
             }
-
-
-            item {
+                    SettingSlot {
                 val context = androidx.compose.ui.platform.LocalContext.current
                 val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
                 var unrestricted by remember { mutableStateOf(com.example.player.BatteryOptimization.isIgnoring(context)) }
@@ -417,10 +527,14 @@ fun PlaybackSettingsScreen(
                     }
                 )
             }
+                }
+            }
 
             item { SettingCategoryHeader(title = "Tempo & skipping") }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingSliderRow(
                     title = "Playback speed",
                     description = "Tempo of the music (pitch follows the pitch slider)",
@@ -432,8 +546,7 @@ fun PlaybackSettingsScreen(
                     onValueChangeFinished = { onUpdateSettings(settings.copy(playbackSpeed = (it * 20f).roundToInt() / 20f)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSliderRow(
                     title = "Playback pitch",
                     description = "Raise or lower the pitch without changing the tempo",
@@ -445,8 +558,7 @@ fun PlaybackSettingsScreen(
                     onValueChangeFinished = { onUpdateSettings(settings.copy(playbackPitch = (it * 20f).roundToInt() / 20f)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Skip silence",
                     description = "Cut silent gaps and long quiet intros inside tracks",
@@ -455,8 +567,7 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(skipSilence = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Skip Music-Video Intros & Outros",
                     description = "Use SponsorBlock chapters on YouTube uploads to jump past non-musical spoken intros and long outros",
@@ -465,8 +576,7 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(skipIntrosOutros = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Offline mode",
                     description = "Play only downloaded, on-device and fully cached songs and never use the network. Songs that are not available offline are skipped. Handy on flights and in poor signal",
@@ -475,8 +585,7 @@ fun PlaybackSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(offlineMode = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingDropdownRow(
                     title = "Prefetch on mobile data",
                     description = "How much of the next songs is loaded ahead when you are not on Wi-Fi. Wi-Fi only can add a short pause between songs on mobile data",
@@ -487,10 +596,14 @@ fun PlaybackSettingsScreen(
                     onSelect = { onUpdateSettings(settings.copy(prefetchOnMobileData = it)) }
                 )
             }
+                }
+            }
 
             item { SettingCategoryHeader(title = "Advanced audio") }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingRow(
                     title = "Sound & EQ",
                     description = "Preamp, equalizer, AutoEq headphone correction, custom EQ, per-output profiles, Original quality and diagnostics",
@@ -498,6 +611,10 @@ fun PlaybackSettingsScreen(
                     onClick = onOpenSoundEq
                 )
             }
+                }
+            }
         }
     }
 }
+
+private data class StreamChoice(val label: String, val subtitle: String, val profile: AudioQualityProfile, val saavn: Boolean)

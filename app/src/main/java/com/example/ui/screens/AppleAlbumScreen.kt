@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.m3MediaButton
 import com.example.ui.components.mxMarquee
 import androidx.compose.ui.graphics.luminance
 import com.example.ui.theme.albumInk
@@ -186,7 +187,7 @@ internal fun LazyListScope.appleAlbumItems(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier.size(44.dp).glassSurface(CircleShape, tint = glassTint, tintAlpha = 0.30f)
+                    modifier = Modifier.size(44.dp).m3MediaButton(CircleShape)
                         .clickable { onPlayQueue(allTracks, 0, true) }.testTag("detail_shuffle_btn"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -205,7 +206,7 @@ internal fun LazyListScope.appleAlbumItems(
                 }
                 Spacer(Modifier.width(14.dp))
                 Box(
-                    modifier = Modifier.size(44.dp).glassSurface(CircleShape, tint = glassTint, tintAlpha = 0.30f)
+                    modifier = Modifier.size(44.dp).m3MediaButton(CircleShape)
                         .clickable(enabled = !savedToLibrary, onClick = onSaveToLibrary).testTag("detail_add_btn")
                         .semantics { contentDescription = if (savedToLibrary) "Added to library" else "Add to library" },
                     contentAlignment = Alignment.Center

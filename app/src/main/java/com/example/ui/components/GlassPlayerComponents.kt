@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import kotlinx.coroutines.ensureActive
 import com.example.ui.theme.playerInk
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.composed
@@ -176,7 +177,7 @@ fun YtSeekBar(
     val isResumed = rememberIsResumed()
     val effectiveWaveAnimating = wavy && waveAnimating && !dragging && isResumed
     val trackHeight by animateDpAsState(if (dragging) 6.dp else if (wavy) 4.5.dp else 3.dp, label = "seek_track_h")
-    val thumbRadius by animateDpAsState(if (dragging) 9.dp else restingThumbRadius, label = "seek_thumb_r")
+    val thumbRadius by animateDpAsState(restingThumbRadius, label = "seek_thumb_r")
     // Wave state is read only inside the Canvas draw lambda, so animating it never recomposes the seek bar.
     var wavePhase by remember { mutableFloatStateOf(0f) }
     val waveAmplitude by animateFloatAsState(
@@ -187,6 +188,7 @@ fun YtSeekBar(
         var last = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
+            if (now - last < 32_000_000L) continue
             wavePhase = (wavePhase + (now - last) / 1_000_000_000f * WAVE_SPEED_RAD_PER_SEC) % (2f * PI.toFloat())
             last = now
         }
@@ -322,15 +324,20 @@ private val SEEK_TOUCH_HEIGHT = 40.dp
  * caller reorders its data. Rows are identified by stable keys, so the drag survives the reorder.
  */
 @Stable
+private const val MAX_SCROLL_PX_PER_SECOND = 2200f
+private const val MIN_SCROLL_PX_PER_SECOND = 300f
+
 class QueueDragState(
     private val listState: LazyListState,
     private val onMove: (fromLazyIndex: Int, toLazyIndex: Int) -> Unit,
-    private val canTarget: (lazyIndex: Int) -> Boolean
+    private val canTarget: (lazyIndex: Int) -> Boolean,
+    private val indexOfKey: (Any) -> Int = { -1 }
 ) {
     var draggingKey by mutableStateOf<Any?>(null)
         private set
     private var dragDelta by mutableFloatStateOf(0f)
     private var startOffset = 0
+    private var itemSize = 0
     private var pendingFromIndex = -1
     private var pendingAtMs = 0L
 
@@ -341,6 +348,7 @@ class QueueDragState(
         draggingKey = key
         dragDelta = 0f
         startOffset = item.offset
+        itemSize = item.size
         pendingFromIndex = -1
     }
 
@@ -365,45 +373,53 @@ class QueueDragState(
 
     private fun checkSwap() {
         val key = draggingKey ?: return
-        val me = info(key) ?: return
+        // the dragged row may have scrolled out of the viewport: it is still dragged, so keep swapping
+        val myIndex = info(key)?.index ?: indexOfKey(key).takeIf { it >= 0 } ?: return
         // a move was issued and the list has not re-laid out yet: wait, or the row would hop twice.
         // (Never wait longer than 250 ms: if the move was refused, the drag must not freeze.)
         val now = System.nanoTime() / 1_000_000L
-        if (me.index == pendingFromIndex && now - pendingAtMs < 250L) return
+        if (myIndex == pendingFromIndex && now - pendingAtMs < 250L) return
         pendingFromIndex = -1
-        val centre = startOffset + dragDelta + me.size / 2f
+        val centre = startOffset + dragDelta + itemSize / 2f
         val target = listState.layoutInfo.visibleItemsInfo.firstOrNull {
             it.key != key && centre >= it.offset && centre < it.offset + it.size && canTarget(it.index)
         } ?: return
-        pendingFromIndex = me.index
+        pendingFromIndex = myIndex
         // Keep the viewport still: LazyColumn would otherwise follow the first visible key and jump
         val first = listState.firstVisibleItemIndex
-        if (me.index == first || target.index == first) {
+        if (myIndex == first || target.index == first) {
             listState.requestScrollToItem(first, listState.firstVisibleItemScrollOffset)
         }
         pendingAtMs = System.nanoTime() / 1_000_000L
-        onMove(me.index, target.index)
+        onMove(myIndex, target.index)
     }
 
     /** Called every frame while dragging: scrolls the list when the row is held near the top or bottom edge. */
-    suspend fun autoScrollStep() {
-        val key = draggingKey ?: return
-        val me = info(key) ?: return
+    suspend fun autoScrollStep(seconds: Float = 1f / 60f) {
+        if (draggingKey == null) return
         val layout = listState.layoutInfo
-        val centre = startOffset + dragDelta + me.size / 2f
-        val edge = me.size * 0.9f
+        val centre = startOffset + dragDelta + itemSize / 2f
+        val edge = (itemSize * 1.6f).coerceAtLeast(1f)
         val top = layout.viewportStartOffset + edge
         val bottom = layout.viewportEndOffset - edge
+        // Only scroll the way the finger has travelled: picking up a row near the bottom must not scroll further down
+        val slop = itemSize * 0.25f
         val dy = when {
-            centre < top -> -(top - centre)
-            centre > bottom -> centre - bottom
+            centre < top && dragDelta < -slop -> centre - top
+            centre > bottom && dragDelta > slop -> centre - bottom
             else -> 0f
         }
-        val step = (dy * 0.35f).coerceIn(-24f, 24f)
-        if (max(step, -step) > 0.5f) {
+        if (dy == 0f) return
+        val depth = (kotlin.math.abs(dy) / edge).coerceIn(0f, 1f)
+        val speed = MIN_SCROLL_PX_PER_SECOND + (MAX_SCROLL_PX_PER_SECOND - MIN_SCROLL_PX_PER_SECOND) * depth * depth
+        val step = kotlin.math.sign(dy) * speed * seconds.coerceIn(0f, 0.05f)
+        try {
             listState.scrollBy(step)
-            checkSwap()
+        } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
+            // a scroll request from a swap interrupted this frame: keep auto-scrolling unless the drag itself ended
+            kotlin.coroutines.coroutineContext.ensureActive()
         }
+        checkSwap()
     }
 }
 

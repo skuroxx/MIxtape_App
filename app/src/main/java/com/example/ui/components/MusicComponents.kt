@@ -333,22 +333,23 @@ fun FlatSongRow(
     onLongClick: (() -> Unit)? = null,
     onMoreClick: (() -> Unit)? = null,
     trailingBadge: String? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Result type shown before the artist, e.g. "Song" in search. */
+    kind: String? = null
 ) {
-    val coverShape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+    val coverShape = com.example.ui.theme.MxShape.cover
     Row(
         modifier = modifier
             .fillMaxWidth()
             .pressScale(pressedScale = 0.985f, onLongClick = onLongClick ?: onMoreClick, onClick = onClick)
-            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
             .testTag("track_row_${track.videoId}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(54.dp)
+                .size(56.dp)
                 .clip(coverShape)
-                .border(1.dp, Color.White.copy(alpha = 0.14f), coverShape)
         ) {
             ArtworkImage(
                 url = rememberCanonicalArtUrl(track),
@@ -364,7 +365,7 @@ fun FlatSongRow(
                 ) { AnimatedEqualizerBars(isPlaying = isPlaying) }
             }
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             SongTitleWithExplicit(
                 title = track.title,
@@ -374,7 +375,7 @@ fun FlatSongRow(
             )
             Spacer(Modifier.height(1.dp))
             Text(
-                text = listOfNotNull(displayArtists(track.artist).takeIf { it.isNotBlank() }, trailingBadge).joinToString(" \u2022 "),
+                text = listOfNotNull(kind, displayArtists(track.artist).takeIf { it.isNotBlank() }, trailingBadge).joinToString(" \u2022 "),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Mx.mist,
                 maxLines = 1,
@@ -406,7 +407,7 @@ fun TrackRowItem(
 ) {
     // v65: glass row, cover flush against the left edge (reference Library look)
     val rowShape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
-    val coverShape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp)
+    val coverShape = com.example.ui.theme.MxShape.cover
 
     Box(
         modifier = modifier
@@ -425,7 +426,7 @@ fun TrackRowItem(
                 .padding(end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(modifier = Modifier.size(72.dp)) {
+            Box(modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 0.dp).size(58.dp)) {
                 ArtworkImage(
                     url = rememberCanonicalArtUrl(track),
                     contentDescription = stringResource(R.string.cd_album_art),
@@ -660,7 +661,7 @@ fun MiniPlayerBar(
                     url = rememberCanonicalArtUrl(track),
                     contentDescription = stringResource(R.string.cd_album_art),
                     modifier = Modifier.size(46.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = if (com.example.ui.theme.LocalSquircleMiniPlayer.current) com.example.ui.theme.MxShape.cover else CircleShape
                 )
 
                 Spacer(modifier = Modifier.width(12.dp))

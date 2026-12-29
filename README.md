@@ -164,6 +164,12 @@ Mixtape is built on top of and inspired by several open-source projects. Each up
 - Mixtape is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE).
 - Complete source-attribution audit, modification history, and full third-party license texts (including complete **SIL Open Font License 1.1** texts for `Plus Jakarta Sans`, `Inter`, `Montserrat`, and `Roboto Flex`) are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [third_party_licenses/](third_party_licenses/), and are preserved inside built APKs (`assets/` and `META-INF/`).
 
+## Anonymous user count
+
+If a build sets `INSTALL_COUNTER_URL`, the app sends a random install ID and the app version there at most once a day. No account, device identifier or listening data is sent. Server: `server/user-counter.js`.
+
+---
+
 ## Disclaimer
 
 Mixtape is an independent, non-commercial, open-source music client created for learning and research.

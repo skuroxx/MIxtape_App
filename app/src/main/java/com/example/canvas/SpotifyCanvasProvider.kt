@@ -78,11 +78,18 @@ class SpotifyCanvasProvider(
 
         try {
             val acc = accessToken(cookie)
-            val ct = clientToken()
+            val ct = runCatching { clientToken() }.getOrDefault("")
             val track = findTrack(query, acc.token, ct)
             gate.onAccepted()                     // search succeeded with this cookie: it is good
-            if (track == null) return@suspendRunCatching null
-            val url = canvasUrl(track.uri, acc.token, ct) ?: return@suspendRunCatching null
+            if (track == null) {
+                com.example.security.SafeLog.d("SpotifyCanvas", "no track match for '${query.title}' by '${query.artist}'")
+                return@suspendRunCatching null
+            }
+            val url = canvasUrl(track.uri, acc.token, ct) ?: run {
+                com.example.security.SafeLog.d("SpotifyCanvas", "no canvas returned for ${track.uri} ('${track.title}' by '${track.artist}')")
+                return@suspendRunCatching null
+            }
+            com.example.security.SafeLog.d("SpotifyCanvas", "canvas FOUND for ${track.uri}: ${url.take(80)}")
             CanvasCandidate(CanvasArtwork(url, 9f / 16f, name), title = null, artist = null, album = null)  // already matched by SpotifyTrackMatch
         } catch (r: SpotifyAuthRejected) {
             access = null; clientToken = null
@@ -133,16 +140,212 @@ class SpotifyCanvasProvider(
      * the lyrics switch is off, nobody is logged in, the provider is cooling down, no Spotify track matches the
      * title/artist/length, or Spotify has no lyrics for it. Never throws except for coroutine cancellation.
      */
+    /** Artist picture, followers and genres. Signed-in sessions only; null when unsure it is the same artist. */
+    suspend fun fetchArtist(name: String): SpotifyArtistInfo? {
+        if (now() < pausedUntil) return null
+        val cookie = gate.cookie() ?: return null
+        return try {
+            val acc = accessToken(cookie)
+            val url = "https://api.spotify.com/v1/search".toHttpUrl().newBuilder()
+                .addQueryParameter("type", "artist").addQueryParameter("limit", "5")
+                .addQueryParameter("q", name).build()
+            val reply = guarded(authed(Request.Builder().url(url), acc.token, clientToken()).build())
+            gate.onAccepted()
+            val items = JSONObject(reply.text).optJSONObject("artists")?.optJSONArray("items") ?: return null
+            val a = (0 until items.length()).map { items.getJSONObject(it) }
+                .firstOrNull { it.optString("name").equals(name.trim(), ignoreCase = true) } ?: return null
+            val genres = a.optJSONArray("genres")
+            SpotifyArtistInfo(
+                imageUrl = a.optJSONArray("images")?.optJSONObject(0)?.optString("url").orEmpty(),
+                followers = a.optJSONObject("followers")?.optLong("total") ?: 0L,
+                genres = (0 until (genres?.length() ?: 0)).map { genres!!.getString(it) }
+            )
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (r: SpotifyAuthRejected) {
+            access = null; clientToken = null
+            if (r.fromTokenExchange || r.code == 401) gate.onRejected()
+            null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** The signed-in person's playlists as name to id, folders included. Null when signed out or Spotify refuses. */
+    suspend fun fetchMyPlaylists(): List<Pair<String, String>>? =
+        readAll(SpotifyLibraryQuery.LIBRARY, 50, MAX_PLAYLISTS, SpotifyLibraryQuery::libraryPage) { offset, limit ->
+            SpotifyLibraryQuery.libraryVariables(offset, limit)
+        }?.tracks?.distinctBy { it.second }
+
+    /** A playlist's name and songs. Null when signed out or nothing could be read. */
+    suspend fun fetchPlaylistTracks(playlistId: String): SpotifyTrackList? =
+        readAll(SpotifyLibraryQuery.PLAYLIST, 100, MAX_IMPORT, SpotifyLibraryQuery::playlistPage) { offset, limit ->
+            SpotifyLibraryQuery.playlistVariables(playlistId, offset, limit)
+        }
+
+    /** Liked songs, newest first. Null when signed out or nothing could be read. */
+    suspend fun fetchLikedTracks(): SpotifyTrackList? =
+        readAll(SpotifyLibraryQuery.LIKED, 50, MAX_IMPORT, SpotifyLibraryQuery::likedPage) { offset, limit ->
+            SpotifyLibraryQuery.likedVariables(offset, limit)
+        }
+
+    private val libraryHashes = java.util.concurrent.ConcurrentHashMap(SpotifyLibraryQuery.KNOWN_HASHES)
+
+    /** Why the last library read failed, in words for the person. Null after a read that worked. */
+    @Volatile var lastLibraryError: String? = null
+        private set
+
+    /** What the web player itself holds: its token, its client token and the version it says it is. */
+    private data class WebSession(val access: SpotifyAccess, val clientToken: String, val version: String)
+
+    @Volatile private var webSession: WebSession? = null
+
+    private suspend fun webSession(cookie: String): WebSession {
+        webSession?.takeIf { it.access.expiresAtMs - 60_000 > now() }?.let { return it }
+        val version = webPage()?.let(SpotifyLibraryQuery::clientVersionIn) ?: CLIENT_VERSION
+        // The web player's own kind of token. If that is refused, the one that already serves lyrics and canvas.
+        val token = try {
+            throttle.acquire()
+            tokenSource.fetchWebPlayer(http, cookie)
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            accessToken(cookie)
+        }
+        // Some accounts are served without a client token, so failing to get one is not the end.
+        val client = suspendRunCatching { libraryClientToken(token.clientId, version) }.getOrDefault("")
+        return WebSession(token, client, version).also { webSession = it }
+    }
+
+    private suspend fun webPage(): String? = suspendRunCatching {
+        http.exec(Request.Builder().url("https://open.spotify.com/").header("User-Agent", WEB_UA).build())
+            .takeIf { it.ok }?.text
+    }.getOrNull()
+
+    private suspend fun libraryClientToken(clientId: String, version: String): String {
+        val body = JSONObject().put("client_data", JSONObject()
+            .put("client_version", version)
+            .put("client_id", clientId.ifBlank { CLIENT_ID })
+            .put("js_sdk_data", JSONObject()
+                .put("device_brand", "Apple").put("device_model", "unknown")
+                .put("os", "macos").put("os_version", "10.15.7")
+                .put("device_id", deviceId).put("device_type", "computer")))
+        val request = Request.Builder().url("https://clienttoken.spotify.com/v1/clienttoken")
+            .header("Accept", "application/json")
+            .header("User-Agent", WEB_UA)
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        return JSONObject(guarded(request).text).getJSONObject("granted_token").getString("token")
+    }
+
+    private fun libraryRequest(body: String, session: WebSession): Request =
+        authed(
+            Request.Builder().url(SpotifyCanvasQuery.ENDPOINT).post(body.toRequestBody("application/json".toMediaType())),
+            session.access.token, session.clientToken
+        )
+            .header("Accept", "application/json")
+            .header("Accept-Language", "en")
+            .header("Spotify-App-Version", session.version)
+            .header("Origin", "https://open.spotify.com")
+            .header("Referer", "https://open.spotify.com/")
+            .build()
+
+    /** Pages through one library query. A failure part-way keeps what was read and marks the list incomplete. */
+    private suspend fun readAll(
+        operation: String,
+        pageSize: Int,
+        cap: Int,
+        parse: (JSONObject) -> SpotifyLibraryQuery.Page<Pair<String, String>>?,
+        variables: (Int, Int) -> JSONObject
+    ): SpotifyTrackList? {
+        if (now() < pausedUntil) {
+            lastLibraryError = "Spotify asked to slow down. Try again in ${(pausedUntil - now()) / 60_000 + 1} min"
+            return null
+        }
+        val cookie = gate.cookie() ?: run {
+            lastLibraryError = "the Spotify sign-in has expired or is cooling down. Sign in again in Connections"
+            return null
+        }
+        val found = mutableListOf<Pair<String, String>>()
+        var name = ""
+        var offset = 0
+        var answered = false
+        var complete = false
+        var hashRetried = false
+        var tokenRetried = false
+        lastLibraryError = null
+        while (offset < cap && now() >= pausedUntil) {
+            var step = "sign-in"
+            try {
+                val session = webSession(cookie)
+                step = operation
+                val body = SpotifyLibraryQuery.body(operation, libraryHashes.getValue(operation), variables(offset, pageSize))
+                val json = JSONObject(guarded(libraryRequest(body, session)).text)
+                val page = parse(json) ?: throw IOException(
+                    json.optJSONArray("errors")?.optJSONObject(0)?.optString("message")?.takeIf { it.isNotBlank() }
+                        ?: "unexpected answer"
+                )
+                gate.onAccepted()
+                answered = true
+                if (page.name.isNotBlank()) name = page.name
+                found += page.items
+                offset += pageSize
+                if (page.rows == 0 || offset >= page.total) {
+                    complete = true
+                    break
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (r: SpotifyAuthRejected) {
+                webSession = null
+                // one fresh pair of tokens, then give up
+                if (!tokenRetried) { tokenRetried = true; continue }
+                // only a refused sign-in counts against the saved cookie, not one refused query
+                if (r.fromTokenExchange) gate.onRejected()
+                lastLibraryError = "$step was refused (HTTP ${r.code})"
+                break
+            } catch (e: Exception) {
+                lastLibraryError = "$step failed: ${e.message ?: e.javaClass.simpleName}"
+                com.example.security.SafeLog.d("SpotifyCanvas", "$lastLibraryError at $offset")
+                // a stale hash is the usual cause: read the live one once and ask again
+                if (step == operation && !hashRetried && now() >= pausedUntil) {
+                    hashRetried = true
+                    if (refreshLibraryHash(operation)) continue
+                }
+                break
+            }
+        }
+        if (complete) lastLibraryError = null
+        return if (answered) SpotifyTrackList(name, found.take(cap), complete) else null
+    }
+
+    private suspend fun refreshLibraryHash(operation: String): Boolean {
+        val page = webPage() ?: return false
+        for (script in SpotifyCanvasQuery.scripts(page).take(8)) {
+            val source = suspendRunCatching {
+                http.exec(Request.Builder().url(script).header("User-Agent", WEB_UA).build()).takeIf { it.ok }?.text
+            }.getOrNull() ?: continue
+            val found = SpotifyLibraryQuery.hashIn(source, operation) ?: continue
+            return libraryHashes.put(operation, found) != found
+        }
+        return false
+    }
+
+    private val MAX_IMPORT = 2_000
+    private val MAX_PLAYLISTS = 200
+
     suspend fun fetchLyricsLrc(query: CanvasQuery): String? {
         if (!lyricsEnabled()) return null
         if (now() < pausedUntil) return null
         val cookie = gate.cookie() ?: return null
         return try {
             val acc = accessToken(cookie)
-            val ct = clientToken()
+            val ct = runCatching { clientToken() }.getOrDefault("")
             val track = findTrack(query, acc.token, ct)
             gate.onAccepted()
-            if (track == null) return null
+            if (track == null) {
+                com.example.security.SafeLog.d("SpotifyCanvas", "lyrics: no track match for '${query.title}' by '${query.artist}'")
+                return null
+            }
             val id = track.uri.substringAfterLast(':').takeIf { it.isNotBlank() } ?: return null
             val url = "https://spclient.wg.spotify.com/color-lyrics/v2/track/$id".toHttpUrl().newBuilder()
                 .addQueryParameter("format", "json")
@@ -161,6 +364,7 @@ class SpotifyCanvasProvider(
             }
             null
         } catch (e: Exception) {
+            com.example.security.SafeLog.d("SpotifyCanvas", "lyrics fetch failed: ${e.message}")
             null
         }
     }
@@ -175,6 +379,7 @@ class SpotifyCanvasProvider(
         val fresh = try {
             tokenSource.fetch(http, cookie.orEmpty())
         } catch (r: SpotifyAuthRejected) {
+            com.example.security.SafeLog.d("SpotifyCanvas", "sign-in token refused -> ${r.code}")
             throw if (r.fromTokenExchange) r else SpotifyAuthRejected(r.code, fromTokenExchange = true)
         }
         access = fresh
@@ -286,7 +491,7 @@ class SpotifyCanvasProvider(
     @Volatile private var canvasHash: String = SpotifyCanvasQuery.KNOWN_HASH
     @Volatile private var hashCheckedAt = 0L
 
-    /** Asks the way today's web player does; the old endpoint is only a fallback for when that query fails outright. */
+    /** Asks the way today's web player does; falls back to legacy canvaz-cache protobuf if Pathfinder fails or returns no video. */
     private suspend fun canvasUrl(trackUri: String, token: String, clientToken: String): String? {
         var answer = queryCanvas(trackUri, token, clientToken)
         if (answer == SpotifyCanvasQuery.Answer.Failed && refreshCanvasHash()) {
@@ -294,8 +499,21 @@ class SpotifyCanvasProvider(
         }
         return when (val a = answer) {
             is SpotifyCanvasQuery.Answer.Found -> a.url
-            SpotifyCanvasQuery.Answer.None -> null
-            SpotifyCanvasQuery.Answer.Failed -> legacyCanvasUrl(trackUri, token, clientToken)
+            SpotifyCanvasQuery.Answer.None,
+            SpotifyCanvasQuery.Answer.Failed -> {
+                com.example.security.SafeLog.d("SpotifyCanvas", "pathfinder canvas=$a for $trackUri; trying legacy canvaz-cache")
+                try {
+                    legacyCanvasUrl(trackUri, token, clientToken)
+                } catch (c: kotlinx.coroutines.CancellationException) {
+                    throw c
+                } catch (r: SpotifyAuthRejected) {
+                    // Only rethrow auth rejection if Pathfinder itself failed outright; otherwise stay quiet.
+                    if (a == SpotifyCanvasQuery.Answer.Failed) throw r else null
+                } catch (e: Exception) {
+                    com.example.security.SafeLog.d("SpotifyCanvas", "legacy canvaz-cache failed: ${e.message}")
+                    null
+                }
+            }
         }
     }
 
@@ -330,27 +548,49 @@ class SpotifyCanvasProvider(
     }
 
     private suspend fun legacyCanvasUrl(trackUri: String, token: String, clientToken: String): String? {
-        val req = Request.Builder().url("https://spclient.wg.spotify.com/canvaz-cache/v0/canvases")
-            .header("Authorization", "Bearer $token")
-            .header("Client-Token", clientToken)
-            .header("Accept", "application/protobuf")
-            .header("User-Agent", IOS_UA)
-            .post(CanvazProto.encodeRequest(trackUri).toRequestBody("application/protobuf".toMediaType()))
-            .build()
-        val reply = guarded(req)
-        return CanvazProto.decodeResponse(reply.body)
-            .firstOrNull { it.url.startsWith("https://") && it.url.endsWith(".mp4") && (it.entityUri.isBlank() || it.entityUri == trackUri) }
-            ?.url
+        val bodyBytes = CanvazProto.encodeRequest(trackUri)
+        val attempts = listOf(
+            "WebPlayer" to WEB_UA,
+            "iOS" to IOS_UA
+        )
+        for ((platform, ua) in attempts) {
+            try {
+                val builder = Request.Builder().url("https://spclient.wg.spotify.com/canvaz-cache/v0/canvases")
+                    .header("Authorization", "Bearer $token")
+                    .header("App-Platform", platform)
+                    .header("Accept", "application/protobuf")
+                    .header("User-Agent", ua)
+                    .post(bodyBytes.toRequestBody("application/protobuf".toMediaType()))
+                if (clientToken.isNotBlank()) builder.header("Client-Token", clientToken)
+                val reply = guarded(builder.build())
+                val found = CanvazProto.decodeResponse(reply.body)
+                    .firstOrNull {
+                        it.url.startsWith("https://") &&
+                            it.url.substringBefore('?').endsWith(".mp4", ignoreCase = true) &&
+                            (it.entityUri.isBlank() || it.entityUri == trackUri)
+                    }
+                    ?.url
+                if (found != null) return found
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                com.example.security.SafeLog.d("SpotifyCanvas", "canvaz-cache ($platform) failed: ${e.message}")
+            }
+        }
+        return null
     }
 
     private fun authed(b: Request.Builder, token: String, clientToken: String) =
-        b.header("Authorization", "Bearer $token").header("Client-Token", clientToken).header("App-Platform", "WebPlayer")
+        b.header("Authorization", "Bearer $token")
+            .apply { if (clientToken.isNotBlank()) header("Client-Token", clientToken) }
+            .header("App-Platform", "WebPlayer")
             .header("User-Agent", WEB_UA)
 
     /** Every Spotify call: throttled, and failures translate into pauses so we never retry into a ban. */
     private suspend fun guarded(req: Request, notFoundOk: Boolean = false): HttpReply {
         throttle.acquire()
         val reply = http.exec(req)
+        if (reply.code !in 200..299) com.example.security.SafeLog.d("SpotifyCanvas", "${req.url.host}${req.url.encodedPath} -> ${reply.code}")
         when (reply.code) {
             429 -> {
                 pausedUntil = now() + maxOf((reply.retryAfterSec ?: 0) * 1000, 2 * 60_000L)
@@ -377,12 +617,12 @@ class SpotifyCanvasProvider(
 
     private companion object {
         // Values SimpMusic ships (core/service/spotify SpotifyClientBody / SpotifyClient).
-        const val GUEST_TIMEOUT_MS = 3_000L
+        const val GUEST_TIMEOUT_MS = 10_000L
         const val GUEST_REFUSED_PAUSE_MS = 6 * 60 * 60_000L
         const val GUEST_ERROR_PAUSE_MS = 30 * 60_000L
         const val CLIENT_VERSION = "1.2.62.476.g2ad6e7f3"
         const val CLIENT_ID = "d8a5ed958d274c2e8ee717e6a4b0971d"
-        const val SEARCH_TRACKS_HASH = "bc1ca2fcd0ba1013a0fc88e6cc4f190af501851e3dafd3e1ef85840297694428"
+        const val SEARCH_TRACKS_HASH = "b02683192a98dde7966b5e6655a79eeb62713eab703eda9902c932818dd52751"
         const val WEB_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36 Edg/135.0.0.0"
         const val IOS_UA = "Spotify/9.0.34.593 iOS/18.4 (iPhone15,3)"
     }
@@ -395,6 +635,9 @@ data class SpotifyAccess(val token: String, val clientId: String, val expiresAtM
 fun interface SpotifyTokenSource {
     /** Gets an anonymous web-player access token (no account, no cookie). May be rate-limited by the caller. */
     suspend fun fetch(http: OkHttpClient, spDc: String): SpotifyAccess
+
+    /** A signed-in token of the desktop web player's kind, which the library queries expect. */
+    suspend fun fetchWebPlayer(http: OkHttpClient, spDc: String): SpotifyAccess = fetch(http, spDc)
 }
 
 /** Spotify refused the sp_dc session (HTTP 401/403, or an anonymous token instead of a logged-in one). */
@@ -458,16 +701,28 @@ class SpotifySessionTokenSource(
         var rejected: SpotifyAuthRejected? = null
         for (attempt in 0..1) {
             val current = secretsFor(http, forceReload = attempt == 1)
-            try {
-                return fetchOnce(http, spDc, current.newestFirst.first())
-            } catch (r: SpotifyAuthRejected) {
-                rejected = r
-                if (attempt == 1 && !current.live) {
-                    throw IOException("spotify TOTP secrets unavailable: could not download the current list")
+            for (secret in current.newestFirst.take(3)) {
+                try {
+                    return fetchOnce(http, spDc, secret)
+                } catch (r: SpotifyAuthRejected) {
+                    com.example.security.SafeLog.d("SpotifyCanvas", "totp ver=${secret.first} rejected (${r.code})")
+                    rejected = r
                 }
+            }
+            if (attempt == 1 && !current.live) {
+                throw IOException("spotify TOTP secrets unavailable: could not download the current list")
             }
         }
         throw rejected ?: IOException("spotify token failed")
+    }
+
+    override suspend fun fetchWebPlayer(http: OkHttpClient, spDc: String): SpotifyAccess {
+        val secret = secretsFor(http, forceReload = false).newestFirst.first()
+        val otp = SpotifyTotp.at(serverTime(http, spDc) * 1000L, secret.second)
+        val response = requestToken(http, spDc, otp, secret.first, "init", "web-player")
+        if (response.optBoolean("isAnonymous", false)) throw SpotifyAuthRejected(401, fromTokenExchange = true)
+        val token = response.optString("accessToken").ifBlank { throw IOException("spotify returned no access token") }
+        return SpotifyAccess(token, response.optString("clientId"), response.optLong("accessTokenExpirationTimestampMs"))
     }
 
     private suspend fun secretsFor(http: OkHttpClient, forceReload: Boolean): Secrets {
@@ -497,16 +752,23 @@ class SpotifySessionTokenSource(
         val serverTime = serverTime(http, spDc)
         val otp = SpotifyTotp.at(serverTime * 1000L, secret.second)
 
-        var response = requestToken(http, spDc, otp, secret.first, "transport")
-        // Retry with reason=init only if "transport" returned no valid token or came back anonymous (avoid hardcoded length checks).
         val guest = spDc.isBlank()
+        var response = requestToken(http, spDc, otp, secret.first, "transport", "mobile-web-player")
         if (response.optString("accessToken").isBlank() || (!guest && response.optBoolean("isAnonymous", false))) {
-            response = requestToken(http, spDc, otp, secret.first, "init")
+            response = requestToken(http, spDc, otp, secret.first, "init", "mobile-web-player")
         }
+        if (response.optString("accessToken").isBlank() || (!guest && response.optBoolean("isAnonymous", false))) {
+            response = requestToken(http, spDc, otp, secret.first, "init", "web-player")
+        }
+        val isAnon = response.optBoolean("isAnonymous", false)
+        val token = response.optString("accessToken")
+        com.example.security.SafeLog.d(
+            "SpotifyCanvas",
+            "token result ver=${secret.first} guest=$guest anon=$isAnon hasToken=${token.isNotBlank()}"
+        )
         // A dead / wrong cookie (or a wrong code) still gets HTTP 200 from Spotify, but with an anonymous token.
         // (A guest request has no cookie, so an anonymous token is exactly what it asks for.)
-        if (!guest && response.optBoolean("isAnonymous", false)) throw SpotifyAuthRejected(401, fromTokenExchange = true)
-        val token = response.optString("accessToken")
+        if (!guest && isAnon) throw SpotifyAuthRejected(401, fromTokenExchange = true)
         if (token.isBlank()) throw IOException("spotify returned no access token")
         return SpotifyAccess(token, response.optString("clientId"), response.optLong("accessTokenExpirationTimestampMs"))
     }
@@ -525,17 +787,28 @@ class SpotifySessionTokenSource(
         return JSONObject(reply.text).optLong("serverTime", 0L).takeIf { it > 0 } ?: throw IOException("no spotify server time")
     }
 
-    private suspend fun requestToken(http: OkHttpClient, spDc: String, otp: String, version: Int, reason: String): JSONObject {
+    private suspend fun requestToken(
+        http: OkHttpClient,
+        spDc: String,
+        otp: String,
+        version: Int,
+        reason: String,
+        productType: String
+    ): JSONObject {
         val url = "https://open.spotify.com/api/token".toHttpUrl().newBuilder()
             .addQueryParameter("reason", reason)
-            .addQueryParameter("productType", "mobile-web-player")
+            .addQueryParameter("productType", productType)
             .addQueryParameter("totp", otp)
             .addQueryParameter("totpServer", otp)
             .addQueryParameter("totpVer", version.toString())
             .build()
         val req = Request.Builder().url(url)
-            .header("User-Agent", UA).header("Accept", "application/json")
-            .header("Origin", "https://open.spotify.com").header("Referer", "https://open.spotify.com/")
+            .header("User-Agent", UA)
+            .header("Accept", "application/json")
+            .header("App-Platform", "WebPlayer")
+            .header("Spotify-App-Version", APP_VERSION)
+            .header("Origin", "https://open.spotify.com")
+            .header("Referer", "https://open.spotify.com/")
             .apply { if (spDc.isNotBlank()) header("Cookie", "sp_dc=$spDc") }
             .build()
         val reply = http.exec(req)
@@ -546,7 +819,7 @@ class SpotifySessionTokenSource(
 
     private companion object {
         const val SECRETS_URL = "https://raw.githubusercontent.com/xyloflake/spot-secrets-go/refs/heads/main/secrets/secretDict.json"
-        const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/74.0.3729.157 Safari/537.36"
+        const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
         const val APP_VERSION = "1.2.61.20.g3b4cd5b2"
         /** The published list changes about hourly. */
         const val SECRETS_TTL_MS = 30 * 60_000L

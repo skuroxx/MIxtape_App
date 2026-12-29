@@ -114,4 +114,30 @@ inline void fromPlanar(PcmEncoding e, const BlockView& src, uint8_t* dst) noexce
     }
 }
 
+/** Uniform value in [0, 1) from a xorshift32 state (which must not be 0). */
+inline double uniform(uint32_t& state) noexcept {
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return static_cast<double>(state) * (1.0 / 4294967296.0);
+}
+
+/**
+ * 16-bit output with TPDF dither (+-1 LSB), so processed audio does not pick up rounding distortion in quiet passages.
+ * A sample that already is an exact 16-bit value (silence, untouched audio) is written as is.
+ */
+inline void fromPlanarDither16(const BlockView& src, uint8_t* dst, uint32_t& state) noexcept {
+    for (uint32_t i = 0; i < src.frames; ++i) {
+        for (uint32_t c = 0; c < src.channels; ++c) {
+            double s = src.ch[c][i] * 32768.0;
+            if (s > -32768.0 && s < 32767.0 && s != static_cast<double>(static_cast<int32_t>(s))) {
+                const double a = uniform(state);
+                s += a - uniform(state);
+            }
+            writeSample<PcmEncoding::kPcm16>(dst, s * (1.0 / 32768.0));
+            dst += 2;
+        }
+    }
+}
+
 }  // namespace mixtape::dsp::pcm

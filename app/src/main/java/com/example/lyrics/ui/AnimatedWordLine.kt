@@ -433,11 +433,7 @@ private fun ComplexScriptLine(
 
 private fun fullTextOf(words: List<SyncedWord>) = words.joinToString(" ") { it.text }
 
-val LyricsDisplayFontFamily: FontFamily = FontFamily(
-    Font(com.example.R.font.inter_semibold, FontWeight.SemiBold),
-    Font(com.example.R.font.inter_bold, FontWeight.Bold),
-    Font(com.example.R.font.inter_extrabold, FontWeight.ExtraBold)
-)
+val LyricsDisplayFontFamily: FontFamily = com.example.ui.theme.OutfitFamily
 
 @Volatile
 internal var activeLyricsStylePreset: String = "SF Pro Bold"

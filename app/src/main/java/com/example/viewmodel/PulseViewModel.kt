@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioQualityProfile
+import com.example.net.hasUsableNetwork
 import com.example.player.runCatchingCancellable
 import com.example.data.innertube.InnerTubeRepository
 import com.example.data.local.CachedTrackEntity
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 class PulseViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -58,8 +60,78 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
     // App-wide: keeps playing / advancing / answering the notification after the screen is closed.
     private val playerController = com.example.player.PulseServices.playerController(application)
 
-    val playlistImportService = com.example.data.playlist.PlaylistImportService(repository)
+    val playlistImportService = com.example.data.playlist.PlaylistImportService(repository).apply {
+        signedInTracks = { id ->
+            val app = getApplication<android.app.Application>()
+            if (id == "liked") com.example.canvas.CanvasServices.spotifyLikedTracks(app)
+            else com.example.canvas.CanvasServices.spotifyPlaylistTracks(app, id)
+        }
+    }
     private val playlistStore = PlaylistStore(application)
+
+    /** Spotify imports run one after another so they never trip the rate limit together. */
+    private val spotifyImportLock = kotlinx.coroutines.sync.Mutex()
+    private var spotifySyncJob: kotlinx.coroutines.Job? = null
+
+    init {
+        playlistImportService.knownMatch = { title, artist ->
+            playlistStore.playlists.value.asSequence()
+                .filter { it.source == "Spotify" }
+                .flatMap { it.tracks.asSequence() }
+                .firstOrNull { it.title == title && it.artist == artist }
+                ?.toTrackItem()
+        }
+    }
+
+    private val spotifySyncPrefs
+        get() = getApplication<android.app.Application>()
+            .getSharedPreferences("spotify_sync", android.content.Context.MODE_PRIVATE)
+
+    /** Runs by itself once signed in: silent, and at most once every [SPOTIFY_AUTO_SYNC_MS] after a full success. */
+    fun autoSyncSpotifyLibrary() {
+        val since = System.currentTimeMillis() - spotifySyncPrefs.getLong("last_success", 0L)
+        if (since in 0 until SPOTIFY_AUTO_SYNC_MS) return
+        syncSpotifyLibrary(quiet = true)
+    }
+
+    /** After signing out, the next sign-in syncs straight away. */
+    fun resetSpotifySync() = spotifySyncPrefs.edit().remove("last_success").apply()
+
+    /**
+     * Liked Songs, then every playlist, one at a time. A second call while one runs does nothing. [quiet] shows no
+     * messages at all; otherwise there is a single summary at the end, not one per playlist.
+     */
+    fun syncSpotifyLibrary(quiet: Boolean = false) {
+        if (spotifySyncJob?.isActive == true) {
+            if (!quiet) showSnackbar("Spotify sync is already running")
+            return
+        }
+        spotifySyncJob = viewModelScope.launch {
+            val app = getApplication<android.app.Application>()
+            var saved = 0
+            var failed = 0
+            suspend fun sync(url: String) {
+                importPlaylist(url, quiet = true) { if (it.isSuccess) saved++ else failed++ }?.join()
+            }
+            if (!quiet) showSnackbar("Syncing your Spotify library")
+            // finish Liked Songs before listing playlists, so the two requests don't get each other throttled
+            sync("https://open.spotify.com/collection/tracks")
+            val playlists = com.example.canvas.CanvasServices.spotifyPlaylists(app)
+            if (playlists == null) {
+                val why = com.example.canvas.CanvasServices.spotifyLibraryError() ?: "try again in a few minutes"
+                SafeLog.i("SpotifySync", "Couldn't list playlists: $why")
+                if (!quiet) showSnackbar("Couldn't list your Spotify playlists: $why")
+                return@launch
+            }
+            SafeLog.i("SpotifySync", "Found ${playlists.size} Spotify playlists")
+            for ((_, id) in playlists) sync("https://open.spotify.com/playlist/$id")
+            if (failed == 0) spotifySyncPrefs.edit().putLong("last_success", System.currentTimeMillis()).apply()
+            if (!quiet) showSnackbar(
+                if (failed == 0) "Spotify sync done: $saved playlists updated"
+                else "Spotify sync: $saved updated, $failed couldn't be read"
+            )
+        }
+    }
 
     /** Imported playlists, shown in Library > Playlists. */
     val savedPlaylists: StateFlow<List<SavedPlaylist>> = playlistStore.playlists
@@ -82,6 +154,21 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
     private val _statsPeriod = MutableStateFlow(com.example.data.stats.StatsPeriod.ALL)
     val statsPeriod: StateFlow<com.example.data.stats.StatsPeriod> = _statsPeriod.asStateFlow()
     fun setStatsPeriod(period: com.example.data.stats.StatsPeriod) { _statsPeriod.value = period }
+
+    /** Days, streaks, sessions and the 12-week grid, from the whole listening history. Null before the first listen. */
+    val listeningInsights: StateFlow<com.example.data.stats.ListeningInsights?> by lazy {
+        repository.observeListensSince(0L)
+            .map { listens ->
+                com.example.data.stats.ListeningInsights.from(
+                    listens.map {
+                        com.example.data.stats.ListenPoint(it.videoId, it.title, it.artist, it.thumbnailUrl, it.listenedMs, it.listenedAt)
+                    },
+                    System.currentTimeMillis()
+                )
+            }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }
 
     /** Playlists that fill themselves from play history and likes. */
     val smartPlaylists: StateFlow<List<com.example.data.playlist.SavedPlaylist>> =
@@ -250,6 +337,16 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
         com.example.account.YouTubeAccountSession.get(application).state.map { if (it.signedIn) (it.email ?: it.handle ?: it.name ?: "") else null }.distinctUntilChanged()
     ) { on, account -> on && account != null }.distinctUntilChanged()
 
+    /** Bumped by "Sync now": reads the YouTube liked songs again. */
+    private val ytManualSync = MutableStateFlow(0)
+
+    fun syncYouTubeNow() {
+        ytManualSync.value++
+        YtSyncQueue.wake()
+        com.example.data.sync.YtPlaylistSync.wake()
+        showSnackbar("Syncing with YouTube")
+    }
+
     init {
         // Restore saved YouTube sign-in off the main thread so AndroidKeyStore decryption never delays frame 1.
         viewModelScope.launch(Dispatchers.IO) {
@@ -258,7 +355,7 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
         // "Sync with YouTube": once it is on and an account is signed in, YouTube's liked songs are added to Liked.
         // A failed or partial read is retried with a growing pause and reported once (offline is not worth a message).
         viewModelScope.launch(Dispatchers.IO) {
-            ytSyncReady.collectLatest { ready ->
+            combine(ytSyncReady, ytManualSync) { ready, _ -> ready }.collectLatest { ready ->
                 if (!ready) return@collectLatest
                 val dao = com.example.data.local.PulseDatabase.getInstance(application).musicDao()
                 var pause = 30_000L
@@ -414,6 +511,9 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                     prev.eqManualOutput != settings.eqManualOutput ||
                     prev.soundPreampDb != settings.soundPreampDb ||
                     prev.soundPureDirect != settings.soundPureDirect ||
+                    prev.soundStudioClarity != settings.soundStudioClarity ||
+                    prev.soundClarityStrength != settings.soundClarityStrength ||
+                    prev.soundBassPunch != settings.soundBassPunch ||
                     prev.soundOriginalQuality != settings.soundOriginalQuality ||
                     prev.soundPreferUsbDac != settings.soundPreferUsbDac ||
                     prev.bitPerfectDac != settings.bitPerfectDac ||
@@ -548,7 +648,10 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
             bitPerfect = settings.bitPerfectDac,
             skipSilence = settings.skipSilence,
             originalQuality = settings.soundOriginalQuality,
-            routing = settings.eqRouting(songPreset)
+            routing = settings.eqRouting(songPreset),
+            studioClarity = settings.soundStudioClarity,
+            clarityStrength = settings.soundClarityStrength,
+            bassPunch = com.example.audio.eq.BassPunch.from(settings.soundBassPunch)
         )
     }
 
@@ -859,13 +962,18 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure { error ->
                     if (error is CancellationException || !isActive) return@onFailure
                     SafeLog.w("PulseViewModel", "Search failed", error)
-                    val offline = com.example.net.OfflineMode.enabled || error is java.io.IOException
+                    val offlineMode = com.example.net.OfflineMode.enabled
+                    // a server error or timeout is not "offline": ask the system whether there is a connection
+                    val cm = getApplication<Application>().getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+                        as? android.net.ConnectivityManager
+                    val offline = offlineMode || cm?.hasUsableNetwork() == false
                     if (cachedAnswer != null) {
                         // keep the saved answer on screen and say why it may be out of date
                         showSnackbar(if (offline) "Offline: showing your saved results" else "Couldn't refresh: showing your saved results")
                     } else {
                         _searchState.value = UiState.Error(
-                            if (offline) "You're offline. Connect to the internet to search, or turn off Offline mode."
+                            if (offlineMode) "Offline mode is on. Turn it off to search."
+                            else if (offline) "You're offline. Connect to the internet to search."
                             else "Search couldn't complete. Try again in a moment."
                         )
                     }
@@ -1318,6 +1426,15 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
     fun cycleRepeatMode() = playerController.cycleRepeatMode()
     fun retryCurrentTrack() = playerController.retryCurrentTrack()
 
+    /** Removes the copies the duplicate cleaner was told to drop: from one playlist, or from Liked when null. */
+    fun removeDuplicates(playlistId: String?, tracks: List<TrackItem>) {
+        if (playlistId == null) {
+            tracks.filter { it.videoId in likedIds.value }.forEach { toggleLike(it) }
+        } else {
+            viewModelScope.launch { tracks.forEach { playlistStore.removeTrack(playlistId, it.videoId) } }
+        }
+    }
+
     fun toggleLike(track: TrackItem) {
         val wasLiked = track.videoId in likedIds.value
         // Optimistic: the heart flips this very frame, the write happens behind it.
@@ -1356,26 +1473,27 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
     /** Links being imported right now, so a second tap on Import does not start a second copy of the same work. */
     private val importsInFlight = mutableSetOf<String>()
 
-    fun importPlaylist(url: String, onComplete: ((Result<com.example.data.playlist.ImportedPlaylistResult>) -> Unit)? = null) {
+    fun importPlaylist(url: String, quiet: Boolean = false, onComplete: ((Result<com.example.data.playlist.ImportedPlaylistResult>) -> Unit)? = null): kotlinx.coroutines.Job? {
         val key = url.trim().lowercase()
         if (!importsInFlight.add(key)) {
-            showSnackbar("Already importing this playlist")
-            return
+            if (!quiet) showSnackbar("Already importing this playlist")
+            return null
         }
-        viewModelScope.launch {
+        return viewModelScope.launch {
             val result = try {
-                playlistImportService.importPlaylist(url)
+                if (key.contains("spotify")) spotifyImportLock.withLock { playlistImportService.importPlaylist(url) }
+                else playlistImportService.importPlaylist(url)
             } finally {
                 importsInFlight.remove(key)
             }
             result.onSuccess { imported ->
                 if (imported.tracks.isEmpty()) {
-                    showSnackbar("That playlist has no playable songs")
+                    if (!quiet) showSnackbar("That playlist has no playable songs")
                 } else {
                     // Save it so it shows up in Library > Playlists. The same playlist imported again is updated, not copied.
                     val outcome = playlistStore.saveImport(imported)
                     val count = outcome.playlist.tracks.size
-                    showSnackbar(
+                    if (!quiet) showSnackbar(
                         if (outcome.refreshed) "Updated \"${imported.title}\" ($count songs) in Library > Playlists"
                         else "Saved \"${imported.title}\" ($count songs) to Library > Playlists"
                     )
@@ -1388,7 +1506,7 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     "Couldn't import this playlist. Check the link and try again."
                 }
-                showSnackbar(friendly)
+                if (!quiet) showSnackbar(friendly)
             }
             onComplete?.invoke(result)
         }
@@ -1510,10 +1628,7 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun observeNetworkStatus(app: Application) {
         val cm = app.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
-        fun isOnlineNow(): Boolean {
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-            return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        }
+        fun isOnlineNow(lost: android.net.Network? = null): Boolean = cm.hasUsableNetwork(lost)
         _isNetworkOffline.value = !isOnlineNow()
         if (_isNetworkOffline.value) announceOfflineSoon()
         runCatching {
@@ -1525,7 +1640,7 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                     offlineNoticeJob?.cancel()
                 }
                 override fun onLost(network: android.net.Network) {
-                    val offline = !isOnlineNow()
+                    val offline = !isOnlineNow(network)
                     _isNetworkOffline.value = offline
                     if (offline) announceOfflineSoon()
                 }
@@ -1533,6 +1648,11 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
                     network: android.net.Network,
                     caps: android.net.NetworkCapabilities
                 ) {
+                    // a network reporting its capabilities is a connection: clear a stale offline flag
+                    if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        _isNetworkOffline.value = false
+                        offlineNoticeJob?.cancel()
+                    }
                     onLinkSpeedChanged(caps)
                 }
             }
@@ -1642,6 +1762,7 @@ class PulseViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         const val HOME_REFRESH_MS = 10 * 60_000L
+        const val SPOTIFY_AUTO_SYNC_MS = 6 * 60 * 60_000L
         const val LOCAL_PLAYLIST_PREFIX = "local:"
         const val NETWORK_NOTICE_DEBOUNCE_MS = 2_000L
         const val SLOW_LINK_KBPS = 1_000          // chosen threshold, tune as needed

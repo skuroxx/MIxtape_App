@@ -52,7 +52,8 @@ class UpdateNotificationManager(
         val viewUpdatePending = PendingIntent.getActivity(appContext, REQUEST_VIEW_UPDATE, viewUpdateIntent, immutableFlags)
 
         val notification = NotificationCompat.Builder(appContext, UPDATE_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_mixtape)
+            .setSmallIcon(R.drawable.ic_mixtape_mark_white)
+            .setLargeIcon(android.graphics.BitmapFactory.decodeResource(appContext.resources, R.drawable.ic_app_logo))
             .setContentTitle("Mixtape update available")
             .setContentText("Version ${release.versionName} is ready to download.")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

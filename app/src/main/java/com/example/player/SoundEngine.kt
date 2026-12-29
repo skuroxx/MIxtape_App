@@ -68,7 +68,12 @@ object SoundEngine {
          * output that is active right now; [eqEnabled] / [eqPreset] / [preampDb] above mirror the shared profile and
          * are what the platform-Equalizer fallback uses.
          */
-        val routing: com.example.audio.eq.EqRouting? = null
+        val routing: com.example.audio.eq.EqRouting? = null,
+        /** Adds [com.example.audio.eq.StudioClarity] after the EQ (native engine only). */
+        val studioClarity: Boolean = false,
+        val clarityStrength: Float = 1f,
+        /** Extra bass and kick after the EQ (native engine only). */
+        val bassPunch: com.example.audio.eq.BassPunch = com.example.audio.eq.BassPunch.OFF
     ) {
         /** Nothing may touch the signal: no effects, no normalisation, no software volume. */
         val direct: Boolean get() = pureDirect || bitPerfect || originalQuality

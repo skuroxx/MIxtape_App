@@ -192,7 +192,7 @@ fun DailyMixScreen(
                         ArtworkImage(
                             url = rememberCanonicalArtUrl(track),
                             contentDescription = track.title,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(3.dp),
                             modifier = Modifier.fillMaxSize()
                         )
                         if (isCurrent) {

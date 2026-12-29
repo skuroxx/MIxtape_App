@@ -6,7 +6,7 @@ package com.example.ui.components
  */
 fun edgeArtHeightDp(widthDp: Float, heightDp: Float, sourceAspect: Float? = null): Float {
     val square = widthDp >= 600f || (sourceAspect != null && sourceAspect >= 0.9f)
-    val aspect = if (square) 1f else 0.75f
+    val aspect = if (square) 1f else 0.68f
     return minOf(widthDp / aspect, heightDp * 0.68f)
 }
 

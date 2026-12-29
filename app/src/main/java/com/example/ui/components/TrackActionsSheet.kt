@@ -114,6 +114,8 @@ fun TrackActionsSheet(
     onRemoveDownload: (() -> Unit)? = null,
     /** Shown only on a playlist the user can edit: removes [track] from that playlist. */
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    /** Shown from the queue: takes [track] out of it. */
+    onRemoveFromQueue: (() -> Unit)? = null,
     /** Landscape Theater Mode with liquid glass disc cover & synced karaoke lyrics. */
     /** Toggles silent synced Music Video mode inside the player. */
     isVideoMode: Boolean = false,
@@ -153,7 +155,7 @@ fun TrackActionsSheet(
                     url = com.example.ui.components.rememberCanonicalArtUrl(track),
                     contentDescription = track.title,
                     modifier = Modifier.size(64.dp),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(3.dp)
                 )
                 Column(modifier = Modifier.weight(1f).padding(start = 16.dp)) {
                     SongTitleWithExplicit(
@@ -208,6 +210,17 @@ fun TrackActionsSheet(
                 ) {
                     onDismiss()
                     onToggleVideoMode()
+                }
+            }
+
+            if (onRemoveFromQueue != null) {
+                ActionRow(
+                    icon = Icons.Filled.Delete,
+                    title = "Remove from queue",
+                    destructive = true
+                ) {
+                    onDismiss()
+                    onRemoveFromQueue()
                 }
             }
 

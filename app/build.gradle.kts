@@ -16,11 +16,12 @@ val envProps = Properties().apply {
   val envFile = rootProject.file(".env")
   if (envFile.exists()) envFile.inputStream().use { load(it) }
 }
-val discordAppId: String = (System.getenv("DISCORD_APPLICATION_ID") ?: envProps.getProperty("DISCORD_APPLICATION_ID"))
-  ?.trim().orEmpty().ifBlank { "0" }
+val discordAppId: String = (System.getenv("DISCORD_APPLICATION_ID") ?: envProps.getProperty("DISCORD_APPLICATION_ID"))?.trim().orEmpty().ifBlank { "0" }
 // Sentry DSN (public ingest URL) comes from the SENTRY_DSN env var or .env. Empty = crash reporting is compiled in but
 // inactive and Settings shows its switch as unavailable. No DSN is committed: a fork must never report to someone else.
 val sentryDsn: String = (System.getenv("SENTRY_DSN") ?: envProps.getProperty("SENTRY_DSN")).orEmpty().trim()
+// Where the anonymous daily user count is sent (see server/user-counter.js). Empty = nothing is sent.
+val installCounterUrl: String = (System.getenv("INSTALL_COUNTER_URL") ?: envProps.getProperty("INSTALL_COUNTER_URL")).orEmpty().trim()
 // Public GitHub repository slug ("owner/repo") for stable release update checks.
 val githubUpdateRepo: String = (System.getenv("GITHUB_UPDATE_REPO") ?: envProps.getProperty("GITHUB_UPDATE_REPO"))
   ?.trim().orEmpty().ifBlank { "skuroxx/MIxtape_App" }
@@ -47,9 +48,10 @@ android {
     buildConfigField("boolean", "DISCORD_SDK_BUNDLED", hasDiscordSdk.toString())
     buildConfigField("String", "GITHUB_UPDATE_REPO", "\"$githubUpdateRepo\"")
     buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
+    buildConfigField("String", "INSTALL_COUNTER_URL", "\"$installCounterUrl\"")
     targetSdk = 37
-    versionCode = 10
-    versionName = "1.6.0"
+    versionCode = 11
+    versionName = "1.7.0"
 
     externalNativeBuild {
       cmake {
@@ -185,7 +187,9 @@ abstract class GenerateSettingsIndex : DefaultTask() {
   // BEGIN settings-index
   fun settingsIndexSource(dir: java.io.File): String {
     // files that are not called <Route>SettingsScreen.kt but are shown on one of those pages
-    val extraFiles = mapOf("AtmosSettings.kt" to "Playback", "DiscordSettingsSection.kt" to "Integrations", "SoundEqPanel.kt" to "SoundEq")
+    val extraFiles = mapOf("AtmosSettings.kt" to "Playback", "DiscordSettingsSection.kt" to "Integrations", "SoundEqPanel.kt" to "SoundEq",
+      "AppLogoPickerRow.kt" to "Appearance", "AudioDiagnosticsPanel.kt" to "Playback",
+      "AutoEqSettings.kt" to "SoundEq", "CustomEqEditor.kt" to "SoundEq")
     val routeSource = dir.listFiles().orEmpty().filter { it.extension == "kt" }.joinToString("\n") { it.readText() }
     val routes = Regex("""object\s+(\w+)\s*:\s*SettingsRoute""").findAll(routeSource).map { it.groupValues[1] }.toSet()
     val call = Regex("""(?<!fun )\b(SettingRow|SettingSwitchRow|SettingSliderRow|SettingCategoryHeader)\(""")
@@ -262,6 +266,7 @@ secrets {
   ignoreList.add("DISCORD_APPLICATION_ID")
   ignoreList.add("GITHUB_UPDATE_REPO")
   ignoreList.add("SENTRY_DSN")
+  ignoreList.add("INSTALL_COUNTER_URL")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

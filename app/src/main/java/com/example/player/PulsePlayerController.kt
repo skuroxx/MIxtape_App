@@ -2,6 +2,7 @@ package com.example.player
 
 import android.content.ComponentName
 import android.content.Context
+import com.example.net.hasUsableNetwork
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
@@ -171,6 +172,25 @@ class PulsePlayerController private constructor(
     /** Video that already got its one automatic re-resolve after a playback error. */
     private var autoRetriedVideoId: String? = null
     private var autoRetryCount = 0
+    private var lastRetryPositionMs = 0L
+    private var lastRetryAtMs = 0L
+
+    /**
+     * Silent retries are limited per trouble spot. The count starts over for another song, once playback has got well
+     * past (or away from) the last failure, or after a long quiet spell.
+     */
+    private fun refreshRetryBudget(videoId: String, positionMs: Long) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (autoRetriedVideoId != videoId ||
+            kotlin.math.abs(positionMs - lastRetryPositionMs) > RETRY_SPOT_MS ||
+            now - lastRetryAtMs > RETRY_QUIET_MS
+        ) {
+            autoRetriedVideoId = videoId
+            autoRetryCount = 0
+        }
+        lastRetryPositionMs = positionMs
+        lastRetryAtMs = now
+    }
 
     private var warmAheadJob: Job? = null
     private val warmAheadTracker = WarmAheadTracker()
@@ -198,7 +218,8 @@ class PulsePlayerController private constructor(
             delay(4_000L)
             repository.resolveAudioStream(
                 track.videoId, effectiveQuality(),
-                trackTitle = track.title, trackArtist = track.artist, trackDurationSec = track.durationSeconds
+                trackTitle = track.title, trackArtist = track.artist, trackDurationSec = track.durationSeconds,
+                allowJioSaavn = true
             ).getOrNull()?.let { AudioCache.recordResolvedStream(appContext, track.videoId, it) }
         }
     }
@@ -228,7 +249,7 @@ class PulsePlayerController private constructor(
                 val result = repository.resolveAudioStream(
                     track.videoId, effectiveQuality(),
                     trackTitle = track.title, trackArtist = track.artist, trackDurationSec = track.durationSeconds,
-                    atmos = atmosForPlayback()
+                    atmos = atmosForPlayback(), allowJioSaavn = true
                 )
                 if (result.isFailure) {
                     warmAheadTracker.clearIfMatches(track.videoId)
@@ -437,7 +458,8 @@ class PulsePlayerController private constructor(
             preampDb = SoundEngine.effectivePreampDb(),
             masterVolume = masterVolume,
             sleepFade = sleepFadeGain,
-            usbDirectStreaming = com.example.player.usb.UsbDirectConfig.streaming
+            usbDirectStreaming = com.example.player.usb.UsbDirectConfig.streaming ||
+                com.example.player.aaudio.AAudioConfig.activeMode != null
         )
     )
 
@@ -459,7 +481,8 @@ class PulsePlayerController private constructor(
             preampDb = SoundEngine.effectivePreampDb(),
             masterVolume = 1f,
             sleepFade = 1f,
-            usbDirectStreaming = com.example.player.usb.UsbDirectConfig.streaming
+            usbDirectStreaming = com.example.player.usb.UsbDirectConfig.streaming ||
+                com.example.player.aaudio.AAudioConfig.activeMode != null
         )
     ).fallbackPlayerLinear
 
@@ -989,8 +1012,8 @@ class PulsePlayerController private constructor(
         val isDjCut = crossfadeEngine.curve == CrossfadeCurve.DJ_EQ_CUT
         val harmonic = if (isDjCut) LocalBeatGridScanner.harmonicMultiplier(currentTrack.videoId, nextId, effectiveFadeMs) ?: 1f else 1f
 
-        // Prepare standby deck slightly ahead of the crossfade window so it is STATE_READY at 0 ms.
-        val prepareLeadMs = effectiveFadeMs + 6_000L
+        // Prepare standby deck well ahead of the crossfade window so the very first track is STATE_READY at 0 ms.
+        val prepareLeadMs = effectiveFadeMs + 12_000L
         if (remainingMs in (effectiveFadeMs + BeatGridAnalyzer.MAX_NUDGE_MS + 1L)..prepareLeadMs &&
             !host.isStandbyReady(nextId) &&
             crossfadeEngine.phase == CrossfadeEngine.Phase.IDLE
@@ -1316,7 +1339,6 @@ class PulsePlayerController private constructor(
             }
             Player.STATE_READY -> {
                 if (!isActiveTrackMedia(mediaId)) return
-                autoRetriedVideoId = null
                 bufferingSinceMs = 0L
                 if (pendingTransitionStartMs > 0L) {
                     val transitionMs = android.os.SystemClock.elapsedRealtime() - pendingTransitionStartMs
@@ -1490,14 +1512,14 @@ class PulsePlayerController private constructor(
                     httpStatus = if (category == StreamFailureCategory.HTTP_AUTH_OR_EXPIRED_URL) 403 else null
                 )
             }
-            if (networkProblem && !autoRetryOnNetwork) {
+            if (networkProblem && !autoRetryOnNetwork && !isOnline()) {
                 deckHost?.pauseActive() ?: mediaController?.pause()
                 _playbackState.update {
                     it.copy(isBuffering = false, isPlaying = false, statusMessage = null, errorMessage = appContext.getString(com.example.R.string.error_unable_to_connect))
                 }
                 return
             }
-            if (autoRetriedVideoId != currentTrack.videoId) { autoRetriedVideoId = currentTrack.videoId; autoRetryCount = 0 }
+            refreshRetryBudget(currentTrack.videoId, activePositionMs().takeIf { it > 0L } ?: _playbackState.value.positionMs)
             if (autoRetryCount < MAX_AUTO_RETRIES) {
                 autoRetryCount++
                 val attempt = autoRetryCount
@@ -1512,7 +1534,7 @@ class PulsePlayerController private constructor(
                     it.copy(
                         isBuffering = true,
                         errorMessage = null,
-                        statusMessage = retryStatusText(attempt, MAX_AUTO_RETRIES, networkProblem)
+                        statusMessage = retryStatusText(attempt, MAX_AUTO_RETRIES, networkProblem && !isOnline())
                     )
                 }
                 // A broken stream must not be reused by the retry: drop it and resolve a fresh one.
@@ -1546,7 +1568,7 @@ class PulsePlayerController private constructor(
         }
         SafeLog.w("PulsePlayer", "Playback failed: ${error.errorCodeName}", error)
         deckHost?.pauseActive() ?: mediaController?.pause()
-        val offline = networkProblem || !isOnline()
+        val offline = !isOnline()
         _playbackState.update {
             it.copy(
                 isBuffering = false,
@@ -1593,6 +1615,9 @@ class PulsePlayerController private constructor(
         // PCM going to the DAC directly bypasses FRONT and every platform effect: re-derive who can apply the gain
         scope.launch {
             com.example.player.usb.UsbDirectConfig.streamingState.collect { onNormalizationOwnerChanged() }
+        }
+        scope.launch {
+            com.example.player.aaudio.AAudioConfig.modeState.collect { onNormalizationOwnerChanged() }
         }
         scope.launch {
             repository.atmosConfig.collect { newConfig ->
@@ -1649,7 +1674,76 @@ class PulsePlayerController private constructor(
     internal fun effectiveQuality(): AudioQualityProfile {
         if (SoundEngine.config.value.originalQuality) return AudioQualityProfile.HIGH
         val chosen = preferredQuality
-        return if (chosen == AudioQualityProfile.AUTO) autoProfile() else chosen
+        val wanted = if (chosen == AudioQualityProfile.AUTO) autoProfile() else chosen
+        val weak = PlaybackExtras.current.weakNetworkFallback && System.currentTimeMillis() < weakNetworkUntilMs
+        return if (weak && wanted == AudioQualityProfile.HIGH) AudioQualityProfile.BALANCED else wanted
+    }
+
+    // ---- weak network: two stalls close together step High down to Normal for a few minutes
+    private var weakNetworkUntilMs = 0L
+    private var stallStartedMs = 0L
+    private var stallCounted = false
+    private var previousStallMs = 0L
+    private var lastSeekMs = 0L
+
+    private fun watchForWeakNetwork(playbackState: Int, currentPosMs: Long) {
+        val stalled = playbackState == Player.STATE_BUFFERING && activePlayWhenReady() &&
+            resolveJob?.isActive != true && retryJob?.isActive != true
+        if (!stalled) {
+            stallStartedMs = 0L
+            stallCounted = false
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (stallStartedMs == 0L) { stallStartedMs = now; return }
+        // the first load and the wait after a seek are not signs of a weak network
+        if (stallCounted || now - stallStartedMs < 1_500L || currentPosMs < 5_000L || now - lastSeekMs < 6_000L) return
+        stallCounted = true
+        if (!PlaybackExtras.current.weakNetworkFallback || !isOnline()) return
+        val again = now - previousStallMs < 90_000L
+        previousStallMs = now
+        if (!again) return
+        val wasHigh = effectiveQuality() == AudioQualityProfile.HIGH && !SoundEngine.config.value.originalQuality
+        weakNetworkUntilMs = now + 5 * 60_000L
+        val track = _playbackState.value.currentTrack ?: return
+        if (!wasHigh || com.example.download.TrackDownloads.fileFor(track.videoId) != null ||
+            com.example.data.local.LocalMusic.uriFor(track.videoId) != null
+        ) return
+        SafeLog.i("PulsePlayer", "Weak network: continuing ${track.videoId} at Normal quality")
+        resolveAndPlayCurrent(track, forceRefresh = true, resumePositionMs = currentPosMs, evictCacheFirst = false)
+    }
+
+    // ---- deeper preload: on unmetered networks keep the next three songs whole on disk
+    private var deepPreloadJob: Job? = null
+
+    private fun deepPreload(nextIndex: Int) {
+        deepPreloadJob?.cancel()
+        val st = _playbackState.value
+        if (!PlaybackExtras.current.deepPreload || st.shuffleEnabled || st.repeatMode == RepeatModeState.ONE ||
+            atmosForPlayback() != null
+        ) return
+        val upcoming = st.queue.drop(nextIndex.coerceAtLeast(0)).take(3)
+        deepPreloadJob = scope.launch {
+            delay(15_000L) // the playing song and the gapless preload get the connection first
+            for (track in upcoming) {
+                if (isMeteredNow() || com.example.net.OfflineMode.enabled || !isOnline()) return@launch
+                if (com.example.download.TrackDownloads.fileFor(track.videoId) != null ||
+                    com.example.data.local.LocalMusic.uriFor(track.videoId) != null
+                ) continue
+                runCatchingCancellable {
+                    withContext(Dispatchers.IO) {
+                        if (AudioCache.getPersistedStream(appContext, track.videoId) == null) {
+                            repository.resolveAudioStream(
+                                track.videoId, effectiveQuality(),
+                                trackTitle = track.title, trackArtist = track.artist,
+                                trackDurationSec = track.durationSeconds, allowJioSaavn = true
+                            ).getOrNull()?.let { AudioCache.recordResolvedStream(appContext, track.videoId, it) }
+                        }
+                        SmartCache.writeFully(appContext, track.videoId)
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -1827,7 +1921,7 @@ class PulsePlayerController private constructor(
                         trackTitle = next.title,
                         trackArtist = next.artist,
                         trackDurationSec = next.durationSeconds,
-                        atmos = atmosForPlayback()
+                        atmos = atmosForPlayback(), allowJioSaavn = true
                     )).getOrNull()
                 if (resolved != null) {
                     resolvedStream = resolved
@@ -1976,6 +2070,7 @@ class PulsePlayerController private constructor(
             }
             scheduleDecorativePrefetch(next)
             warmSongAfter(nextIndex)
+            deepPreload(nextIndex)
           } catch (e: kotlinx.coroutines.CancellationException) {
               // Cancelled mid-flight (queue changed / skip): forget the "already prefetched" mark so this track can be
               // prefetched again later instead of being silently skipped forever.
@@ -2094,8 +2189,7 @@ class PulsePlayerController private constructor(
 
     private fun isOnline(): Boolean = runCatching {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-        caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        cm.hasUsableNetwork()
     }.getOrDefault(true)
 
     private suspend fun waitForNetwork(timeoutMs: Long) {
@@ -2310,6 +2404,7 @@ class PulsePlayerController private constructor(
                         if (dur > 0L && dur - pos in 1L..prefetchWindowMs) prefetchNext()
                         maybeStartOverlapCrossfade(pos, dur)
                         watchForStuckBuffering(pbState, pos)
+                        watchForWeakNetwork(pbState, pos)
 
                         if (playing && crossfadeMs > 0L && dur >= CrossfadeVolumeCurve.MIN_TRACK_DURATION_MS && !crossfadeEngine.isFading) {
                             val effFade = minOf(crossfadeMs, dur / 3L).coerceAtLeast(1_000L)
@@ -2877,6 +2972,60 @@ class PulsePlayerController private constructor(
         refreshPreload()
     }
 
+    private var pauseFadeJob: Job? = null
+
+    private fun cancelPauseFadeAndRestoreVolume() {
+        val job = pauseFadeJob
+        pauseFadeJob = null
+        if (job?.isActive == true) {
+            job.cancel()
+        }
+        applyVolume(force = true)
+    }
+
+    /**
+     * Smoothly fades the active stream down to silence before pausing, then restores the normal
+     * volume immediately while paused so resuming or starting playback never fades in.
+     */
+    private fun pauseWithFade(useDeckHost: Boolean) {
+        pauseFadeJob?.cancel()
+        val host = if (useDeckHost) deckHost else null
+        val controller = if (!useDeckHost) mediaController else null
+        if (host == null && controller == null) return
+        if (SoundEngine.config.value.direct) {
+            host?.pauseActive() ?: controller?.pause()
+            _playbackState.update { it.copy(isPlaying = false) }
+            return
+        }
+        val startVol = (baseVolume * currentMasterGainFactor()).coerceIn(0f, 1f)
+        if (startVol <= 0.01f) {
+            host?.pauseActive() ?: controller?.pause()
+            applyVolume(force = true)
+            _playbackState.update { it.copy(isPlaying = false) }
+            return
+        }
+        _playbackState.update { it.copy(isPlaying = false) }
+        pauseFadeJob = scope.launch {
+            try {
+                val steps = 16
+                val stepMs = 20L
+                for (i in 1..steps) {
+                    val progress = i.toFloat() / steps
+                    val curve = (0.5 * (1.0 + kotlin.math.cos(kotlin.math.PI * progress))).toFloat().coerceIn(0f, 1f)
+                    val v = (startVol * curve).coerceIn(0f, 1f)
+                    if (host != null) host.setActiveVolume(v) else controller?.volume = v
+                    kotlinx.coroutines.delay(stepMs)
+                }
+                if (host != null) host.pauseActive() else controller?.pause()
+            } finally {
+                // Always restore full target gain so the next play/resume starts cleanly with NO fade-in.
+                pauseFadeJob = null
+                if (host != null) host.setActiveVolume(startVol) else controller?.volume = startVol
+                applyVolume(force = true)
+            }
+        }
+    }
+
     fun togglePlayPause() {
         val state = _playbackState.value
         // A song restored from the last session: nothing is loaded yet, so the first Play resolves and starts it
@@ -2886,7 +3035,8 @@ class PulsePlayerController private constructor(
             return
         }
         if (state.errorMessage != null && state.currentTrack != null) {
-            resolveAndPlayCurrent(state.currentTrack, forceRefresh = true)
+            autoRetriedVideoId = null // asked for by hand: a fresh set of silent retries
+            resolveAndPlayCurrent(state.currentTrack, forceRefresh = true, resumePositionMs = state.positionMs)
             return
         }
 
@@ -2903,15 +3053,22 @@ class PulsePlayerController private constructor(
 
         val host = deckHost
         if (host != null) {
-            if (host.activeIsPlaying) {
-                host.pauseActive()
+            if (pauseFadeJob?.isActive == true) {
+                // User tapped Play during a pause fade-out: cancel fade, restore full volume instantly (no fade-in).
+                cancelPauseFadeAndRestoreVolume()
+                host.playActive()
+                _playbackState.update { it.copy(isPlaying = true) }
+            } else if (host.activeIsPlaying) {
+                pauseWithFade(useDeckHost = true)
             } else if (isActiveTrackMedia(host.activeMediaId) &&
                 host.activePlaybackState != Player.STATE_IDLE &&
                 state.errorMessage == null
             ) {
+                cancelPauseFadeAndRestoreVolume()
                 pendingResumeStartMs = android.os.SystemClock.elapsedRealtime()
                 host.playActive()
             } else if (state.currentTrack != null) {
+                cancelPauseFadeAndRestoreVolume()
                 pendingTransitionStartMs = android.os.SystemClock.elapsedRealtime()
                 resolveAndPlayCurrent(
                     state.currentTrack,
@@ -2925,6 +3082,7 @@ class PulsePlayerController private constructor(
         val controller = mediaController
         if (controller == null) {
             if (state.currentTrack != null) {
+                cancelPauseFadeAndRestoreVolume()
                 pendingTransitionStartMs = android.os.SystemClock.elapsedRealtime()
                 resolveAndPlayCurrent(
                     state.currentTrack,
@@ -2934,19 +3092,25 @@ class PulsePlayerController private constructor(
             }
             return
         }
-        if (controller.isPlaying) {
+        if (pauseFadeJob?.isActive == true) {
+            cancelPauseFadeAndRestoreVolume()
+            controller.play()
+            _playbackState.update { it.copy(isPlaying = true) }
+        } else if (controller.isPlaying) {
             cancelCrossfade()
-            controller.pause()
+            pauseWithFade(useDeckHost = false)
         } else if (isActiveTrackMedia(controller.currentMediaItem?.mediaId) &&
             controller.playbackState != Player.STATE_IDLE &&
             state.errorMessage == null
         ) {
+            cancelPauseFadeAndRestoreVolume()
             pendingResumeStartMs = android.os.SystemClock.elapsedRealtime()
             if (controller.playbackState == Player.STATE_ENDED) {
                 controller.seekTo(0L)
             }
             controller.play()
         } else if (state.currentTrack != null) {
+            cancelPauseFadeAndRestoreVolume()
             pendingTransitionStartMs = android.os.SystemClock.elapsedRealtime()
             resolveAndPlayCurrent(
                 state.currentTrack,
@@ -2964,13 +3128,26 @@ class PulsePlayerController private constructor(
         }
         if (crossfadeEngine.isFading) {
             crossfadeEngine.pauseFade()
+            _playbackState.update { it.copy(isPlaying = false) }
+        } else if (deckHost != null) {
+            if (deckHost?.activeIsPlaying == true) pauseWithFade(useDeckHost = true)
+            else {
+                cancelPauseFadeAndRestoreVolume()
+                deckHost?.pauseActive()
+                _playbackState.update { it.copy(isPlaying = false) }
+            }
         } else {
-            deckHost?.pauseActive() ?: mediaController?.pause()
+            if (mediaController?.isPlaying == true) pauseWithFade(useDeckHost = false)
+            else {
+                cancelPauseFadeAndRestoreVolume()
+                mediaController?.pause()
+                _playbackState.update { it.copy(isPlaying = false) }
+            }
         }
-        _playbackState.update { it.copy(isPlaying = false) }
     }
 
     fun seekTo(positionMs: Long) {
+        lastSeekMs = System.currentTimeMillis()
         if (crossfadeEngine.isFading) {
             cancelCrossfade(clearStandby = false)
         } else if (crossfadeEngine.phase == CrossfadeEngine.Phase.PREPARING) {
@@ -3119,6 +3296,7 @@ class PulsePlayerController private constructor(
     fun retryCurrentTrack() {
         val track = _playbackState.value.currentTrack ?: return
         val alternate = _playbackState.value.canTryAlternate
+        autoRetriedVideoId = null // a manual retry, or the network coming back, starts the count again
         _playbackState.update { it.copy(statusMessage = null) }
         pendingTransitionStartMs = android.os.SystemClock.elapsedRealtime()
         if (alternate) {
@@ -3127,7 +3305,9 @@ class PulsePlayerController private constructor(
             PlaybackDiagnostics.recordLifecycle("alternate_version track=${track.videoId}")
             repository.reportPlaybackFailure(track.videoId, activeProfileId, activeModuleId)
         }
-        resolveAndPlayCurrent(track, forceRefresh = true, evictCacheFirst = alternate)
+        resolveAndPlayCurrent(
+            track, forceRefresh = true, resumePositionMs = _playbackState.value.positionMs, evictCacheFirst = alternate
+        )
     }
 
     private var sleepTimerJob: Job? = null
@@ -3526,7 +3706,8 @@ class PulsePlayerController private constructor(
                     trackTitle = track.title,
                     trackArtist = track.artist,
                     trackDurationSec = track.durationSeconds,
-                    atmos = atmosForPlayback()
+                    atmos = atmosForPlayback(),
+                    allowJioSaavn = true
                 )
             if (trackGeneration.get() != trackGen || resolveGeneration.get() != resolveGen) {
                 controllerDeferred?.cancel()
@@ -3639,7 +3820,7 @@ class PulsePlayerController private constructor(
                     return@onFailure
                 }
                 // Resolving failed (typically DNS / offline). Retry quietly with backoff before showing an error.
-                if (autoRetriedVideoId != track.videoId) { autoRetriedVideoId = track.videoId; autoRetryCount = 0 }
+                refreshRetryBudget(track.videoId, resumePositionMs)
                 if (autoRetryCount < MAX_AUTO_RETRIES && (autoRetryOnNetwork || isOnline())) {
                     val attempt = ++autoRetryCount
                     val waiting = autoRetryOnNetwork && !isOnline()
@@ -3749,12 +3930,17 @@ class PulsePlayerController private constructor(
             val currentTrack = _playbackState.value.currentTrack
             SafeLog.d("PulseLyrics", "Loading lyrics for track (videoId: $videoId)")
 
+            // for a video, search lyrics by the song's own name and length
+            val song = currentTrack?.takeIf { it.videoId == videoId }
+                ?.let { repository.songFor(videoId, it.title, it.artist, it.durationSeconds) }
+
             val bestLyrics = try {
                 repository.multiSourceLyricsProvider.fetchBestLyrics(
-                    title = currentTrack?.title.orEmpty(),
-                    artist = currentTrack?.artist.orEmpty(),
-                    album = currentTrack?.album.orEmpty(),
-                    durationSeconds = currentTrack?.durationSeconds?.takeIf { it > 0 } ?: (_playbackState.value.durationMs / 1000f).toInt(),
+                    title = song?.title ?: currentTrack?.title.orEmpty(),
+                    artist = song?.artist?.ifBlank { null } ?: currentTrack?.artist.orEmpty(),
+                    album = song?.album?.ifBlank { null } ?: currentTrack?.album.orEmpty(),
+                    durationSeconds = song?.durationSeconds?.takeIf { it > 0 }
+                        ?: currentTrack?.durationSeconds?.takeIf { it > 0 } ?: (_playbackState.value.durationMs / 1000f).toInt(),
                     innerTubeFallback = null,
                     videoId = videoId,
                     preferred = preferredLyricsSource
@@ -3822,6 +4008,15 @@ class PulsePlayerController private constructor(
         if (candidateEntry.mediaStreamUrl.isBlank() || candidateEntry.playbackUri.isBlank()) return false
         // The restored-session entry does not come through getPersistedStream, so check it here too.
         if (com.example.audio.isImplausibleBitrate(candidateEntry.bitrateBps)) return false
+        // A low-grade copy saved earlier is not replayed on High / Auto while a better one can still be fetched.
+        if (!com.example.net.OfflineMode.enabled && isOnline() &&
+            com.example.data.plugin.StreamGrade.wantsBest(effectiveQuality()) &&
+            com.example.data.plugin.StreamGrade.isLow(
+                candidateEntry.transportLabel == "PROGRESSIVE",
+                candidateEntry.mimeTypeOverride.orEmpty(),
+                candidateEntry.bitrateBps
+            )
+        ) return false
 
         val durMs = track.durationSeconds * 1000L
         var safePos = startPosMs.coerceAtLeast(0L)
@@ -3978,6 +4173,8 @@ class PulsePlayerController private constructor(
 }
 
 private const val MAX_AUTO_RETRIES = 4
+private const val RETRY_SPOT_MS = 30_000L
+private const val RETRY_QUIET_MS = 5 * 60_000L
 
 /** A session saved while playing resumes by itself only if the app comes back within this time. */
 private const val AUTO_RESUME_MAX_AGE_MS = 10L * 60L * 1000L

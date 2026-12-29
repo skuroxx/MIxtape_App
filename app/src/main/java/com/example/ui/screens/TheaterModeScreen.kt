@@ -434,7 +434,7 @@ private fun GlassTheaterStage(
                     contentDescription = track.title,
                     modifier = Modifier
                         .size(artSize)
-                        .shadow(18.dp, RoundedCornerShape(6.dp))
+                        .shadow(18.dp, RoundedCornerShape(3.dp))
                         .pointerInput(track.videoId) {
                             detectHorizontalDragGestures(
                                 onDragStart = { dragAccum = 0f },

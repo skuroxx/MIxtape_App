@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.components.m3MediaButton
 import com.example.ui.components.mxMarquee
 import androidx.compose.ui.graphics.luminance
 import com.example.ui.theme.albumInk
@@ -32,6 +33,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -53,6 +57,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -155,6 +161,8 @@ fun DetailScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var filterQuery by remember { mutableStateOf("") }
     var showAllPopular by remember { mutableStateOf(false) }
+    var showArtistVideo by remember(detail?.id) { mutableStateOf(true) }
+    var artistHasVideo by remember(detail?.id) { mutableStateOf(false) }
     var sheetTrack by remember { mutableStateOf<TrackItem?>(null) }
     val rubber = rememberRubberBand()
 
@@ -181,12 +189,26 @@ fun DetailScreen(
             }
             is UiState.Success -> {
                 val isArtist = detail!!.type == BrowseItemType.ARTIST
-                val filteredTracks = remember(detail.tracks, filterQuery) {
+                val localMatches = remember(detail.tracks, filterQuery) {
                     if (filterQuery.isBlank()) detail.tracks
                     else detail.tracks.filter {
                         it.title.contains(filterQuery, ignoreCase = true) ||
                             it.artist.contains(filterQuery, ignoreCase = true)
                     }
+                }
+                // An artist page holds only a few songs, so a search there also asks the catalogue
+                val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application
+                val remoteMatches by androidx.compose.runtime.produceState(emptyList<TrackItem>(), detail.title, filterQuery) {
+                    value = emptyList()
+                    val query = filterQuery.trim()
+                    if (!isArtist || query.length < 2) return@produceState
+                    kotlinx.coroutines.delay(350)
+                    value = com.example.player.PulseServices.repository(app)
+                        .search("${detail.title} $query", songsOnly = true).getOrNull()?.songs.orEmpty()
+                        .filter { it.artist.contains(detail.title, ignoreCase = true) }
+                }
+                val filteredTracks = remember(localMatches, remoteMatches) {
+                    (localMatches + remoteMatches).distinctBy { it.videoId }
                 }
                 val displayedTracks = if (isArtist && !showAllPopular && filterQuery.isBlank()) {
                     filteredTracks.take(5)
@@ -195,6 +217,7 @@ fun DetailScreen(
                 }
 
                 if (isArtist) {
+                    com.example.canvas.CanvasServices.animatedEnabled = motionArtwork
                     ArtistDetailSheetLayout(
                         detail = detail,
                         filteredTracks = filteredTracks,
@@ -205,6 +228,8 @@ fun DetailScreen(
                         filterQuery = filterQuery,
                         onFilterQueryChange = { filterQuery = it },
                         onCloseSearch = { filterQuery = ""; searchOpen = false },
+                        showArtistVideo = showArtistVideo,
+                        onArtistHasVideoChange = { artistHasVideo = it },
                         accent = accent,
                         playbackState = playbackState,
                         onPlayQueue = onPlayQueue,
@@ -274,7 +299,7 @@ fun DetailScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(if (isArtist) 370.dp else 380.dp)
+                                .height(if (isArtist) 370.dp else 480.dp)
                         ) {
                             // Full-bleed hero artwork (animated when the first song has motion artwork)
                             com.example.ui.components.HeroArtwork(
@@ -282,6 +307,7 @@ fun DetailScreen(
                                 url = detail.thumbnailUrl,
                                 motion = motionArtwork,
                                 blendColor = deepTintBg,
+                                // the cover runs edge to edge, up behind the status bar, for playlists as for artists
                                 modifier = Modifier.fillMaxSize().rubberBandHeroStretch(rubber).sharedCover(SharedCover.armedKey ?: "cover/none")
                             )
 
@@ -335,9 +361,10 @@ fun DetailScreen(
                                     // Play (the one main action) | Shuffle | Radio
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        MxPillButton(
+                                        if (isArtist) MxPillButton(
                                             label = "Play",
                                             icon = Icons.Filled.PlayArrow,
                                             height = 48.dp,
@@ -347,7 +374,7 @@ fun DetailScreen(
                                         Box(
                                             modifier = Modifier
                                                 .size(48.dp)
-                                                .glassSurface(CircleShape, tint = palette.c1, tintAlpha = 0.26f)
+                                                .m3MediaButton(CircleShape)
                                                 .clickable { onPlayQueue(detail.tracks, 0, true) }
                                                 .testTag("detail_shuffle_btn"),
                                             contentAlignment = Alignment.Center
@@ -357,7 +384,7 @@ fun DetailScreen(
                                         Box(
                                             modifier = Modifier
                                                 .size(48.dp)
-                                                .glassSurface(CircleShape, tint = palette.c1, tintAlpha = 0.26f)
+                                                .m3MediaButton(CircleShape)
                                                 .clickable {
                                                     if (isArtist) onArtistRadio(detail.tracks.first())
                                                     else onStartRadio(detail.tracks.first())
@@ -365,6 +392,17 @@ fun DetailScreen(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(Icons.Filled.Radio, if (isArtist) "Artist Radio" else "Start Radio", tint = albumInk, modifier = Modifier.size(22.dp))
+                                        }
+                                        if (!isArtist) {
+                                            Spacer(Modifier.weight(1f))
+                                            Box(
+                                                Modifier.size(56.dp).clip(CircleShape).background(accent)
+                                                    .clickable { onPlayQueue(detail.tracks, 0, false) }
+                                                    .testTag("detail_play_all_btn"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(Icons.Filled.PlayArrow, "Play", tint = if (accent.luminance() > 0.5f) Color.Black else Color.White, modifier = Modifier.size(32.dp))
+                                            }
                                         }
                                     }
                                 }
@@ -590,7 +628,7 @@ fun DetailScreen(
             Box(
                 modifier = Modifier
                     .size(42.dp)
-                    .glassSurface(CircleShape, tint = if (lightPage) Color.Black else palette.c1, tintAlpha = if (lightPage) 0.45f else 0.28f)
+                    .m3MediaButton(CircleShape)
                     .clickable(onClick = onBack)
                     .testTag("detail_back_button"),
                 contentAlignment = Alignment.Center
@@ -604,10 +642,10 @@ fun DetailScreen(
             }
 
             if (appleAlbum && detail != null && detail.tracks.isNotEmpty()) {
-                // Apple Music: Share and More (...) in one glass pill
+                // Apple Music: Share and More (...) in one clear glass pill
                 Row(
                     modifier = Modifier
-                        .glassSurface(CircleShape, tint = if (lightPage) Color.Black else palette.c1, tintAlpha = if (lightPage) 0.45f else 0.28f)
+                        .m3MediaButton(CircleShape)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -640,10 +678,23 @@ fun DetailScreen(
             } else if (detail != null && detail.tracks.isNotEmpty()) {
                 Row(
                     modifier = Modifier
-                        .glassSurface(CircleShape, tint = if (lightPage) Color.Black else palette.c1, tintAlpha = if (lightPage) 0.45f else 0.28f)
+                        .m3MediaButton(CircleShape)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (detail.type == BrowseItemType.ARTIST && artistHasVideo) {
+                        IconButton(
+                            onClick = { showArtistVideo = !showArtistVideo },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (showArtistVideo) Icons.Filled.VideocamOff else Icons.Filled.Videocam,
+                                contentDescription = if (showArtistVideo) "Hide artist video" else "Show artist video",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = { searchOpen = !searchOpen },
                         modifier = Modifier.size(38.dp)
@@ -703,6 +754,8 @@ private fun ArtistDetailSheetLayout(
     filterQuery: String,
     onFilterQueryChange: (String) -> Unit,
     onCloseSearch: () -> Unit,
+    showArtistVideo: Boolean,
+    onArtistHasVideoChange: (Boolean) -> Unit,
     accent: Color,
     playbackState: PlaybackState,
     onPlayQueue: (List<TrackItem>, Int, Boolean) -> Unit,
@@ -717,7 +770,15 @@ private fun ArtistDetailSheetLayout(
     }
     val otherShelves = detail.relatedShelves.filter { it != playlistShelf }
 
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // the search field sits under the tall header: bring it into view when it is opened
+    val topGapPx = with(androidx.compose.ui.platform.LocalDensity.current) { 120.dp.roundToPx() }
+    androidx.compose.runtime.LaunchedEffect(searchOpen) {
+        if (searchOpen) listState.animateScrollToItem(1, -topGapPx)
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .rubberBand()
@@ -730,12 +791,38 @@ private fun ArtistDetailSheetLayout(
                     .fillMaxWidth()
                     .height(350.dp)
             ) {
+                val spotifyContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+                val spotify by androidx.compose.runtime.produceState<com.example.canvas.SpotifyArtistInfo?>(null, detail.title) {
+                    value = com.example.canvas.CanvasServices.spotifyArtist(spotifyContext, detail.title)
+                }
+                val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+                val motionOn = com.example.canvas.CanvasServices.animatedEnabled
+                // Apple Music's own animated artist editorial video (NOT a top song's Canvas/motion artwork).
+                // Matches SimpMusic's ArtistViewModel + ArtistScreen architecture.
+                val artistEditorial by androidx.compose.runtime.produceState<com.example.canvas.ArtistEditorial?>(null, detail.title, motionOn) {
+                    value = if (motionOn) com.example.canvas.CanvasServices.artistEditorial(appContext, detail.title) else null
+                }
+                androidx.compose.runtime.LaunchedEffect(artistEditorial?.hasVideo) {
+                    onArtistHasVideoChange(artistEditorial?.hasVideo == true)
+                }
+                val isPortrait = androidx.compose.ui.platform.LocalConfiguration.current.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                val artistHeroVideo = if (motionOn && showArtistVideo) {
+                    artistEditorial?.toCanvasArtwork(preferPortrait = isPortrait)
+                } else null
                 AsyncImage(
-                    model = sharpArtworkUrl(detail.thumbnailUrl).ifBlank { null },
+                    model = artistEditorial?.heroImageUrl?.ifBlank { null }
+                        ?: spotify?.imageUrl?.ifBlank { null }
+                        ?: sharpArtworkUrl(detail.thumbnailUrl).ifBlank { null },
                     contentDescription = detail.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().sharedCover(SharedCover.armedKey ?: "cover/none")
                 )
+                artistHeroVideo?.let {
+                    com.example.canvas.CanvasArtworkPlayer(
+                        artwork = it, isMusicPlaying = true, active = true, onReadyChange = {}, onError = {},
+                        blendColor = sheetBg, gradientBlur = true, modifier = Modifier.fillMaxSize()
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -750,19 +837,58 @@ private fun ArtistDetailSheetLayout(
                 )
                 Column(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 20.dp, end = 20.dp, bottom = 38.dp)
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, bottom = 38.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = detail.title,
-                        color = Color.White,
-                        fontSize = 38.sp,
-                        lineHeight = 42.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.8).sp,
-                        maxLines = 1,
-                        modifier = Modifier.mxMarquee()
+                    spotify?.let { info ->
+                        val line = listOfNotNull(
+                            info.followers.takeIf { it > 0 }?.let { "%,d followers".format(it) },
+                            info.genres.take(3).joinToString(", ").ifBlank { null }
+                        ).joinToString(" • ")
+                        if (line.isNotBlank()) Text("Spotify: $line", color = Color.White.copy(alpha = 0.8f),
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                    val logoUrl = artistEditorial?.logoUrl
+                    var logoLoaded by androidx.compose.runtime.saveable.rememberSaveable(logoUrl) { mutableStateOf(false) }
+                    val logoAlpha by androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (!logoUrl.isNullOrBlank() && logoLoaded) 1f else 0f,
+                        animationSpec = androidx.compose.animation.core.tween(500),
+                        label = "artistNameLogo"
                     )
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (logoAlpha < 1f) {
+                            Text(
+                                text = detail.title,
+                                color = Color.White,
+                                fontSize = 38.sp,
+                                lineHeight = 42.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.8).sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .graphicsLayer { alpha = 1f - logoAlpha }
+                                    .mxMarquee()
+                            )
+                        }
+                        if (!logoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = logoUrl,
+                                contentDescription = detail.title,
+                                contentScale = ContentScale.Fit,
+                                onSuccess = { logoLoaded = true },
+                                modifier = Modifier
+                                    .fillMaxWidth(0.72f)
+                                    .heightIn(max = 84.dp)
+                                    .graphicsLayer { alpha = logoAlpha }
+                            )
+                        }
+                    }
                     if (detail.subtitle.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -770,6 +896,7 @@ private fun ArtistDetailSheetLayout(
                             color = Color.White.copy(alpha = 0.84f),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis, modifier = androidx.compose.ui.Modifier.mxMarquee()
                         )
@@ -788,30 +915,35 @@ private fun ArtistDetailSheetLayout(
 
         item(key = "artist_search_bar") {
             AnimatedVisibility(visible = searchOpen) {
-                OutlinedTextField(
-                    value = filterQuery,
-                    onValueChange = onFilterQueryChange,
-                    placeholder = { Text("Filter songs by ${detail.title}...", color = albumInk.copy(alpha = 0.5f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                    leadingIcon = { Icon(Icons.Filled.Search, null, tint = albumInk.copy(alpha = 0.7f)) },
-                    trailingIcon = {
-                        IconButton(onClick = onCloseSearch) {
-                            Icon(Icons.Filled.Close, "Close search", tint = albumInk.copy(alpha = 0.7f))
-                        }
-                    },
-                    singleLine = true,
-                    shape = MxShape.control,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = albumInk,
-                        unfocusedTextColor = albumInk,
-                        focusedBorderColor = accent,
-                        unfocusedBorderColor = albumInk.copy(alpha = 0.16f),
-                        focusedContainerColor = albumInk.copy(alpha = 0.06f),
-                        unfocusedContainerColor = albumInk.copy(alpha = 0.04f)
-                    ),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                )
+                        .background(sheetBg)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = filterQuery,
+                        onValueChange = onFilterQueryChange,
+                        placeholder = { Text("Filter songs by ${detail.title}...", color = Color.White.copy(alpha = 0.52f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                        leadingIcon = { Icon(Icons.Filled.Search, null, tint = Color.White.copy(alpha = 0.72f)) },
+                        trailingIcon = {
+                            IconButton(onClick = onCloseSearch) {
+                                Icon(Icons.Filled.Close, "Close search", tint = Color.White.copy(alpha = 0.72f))
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(50),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color.White.copy(alpha = 0.28f),
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                            focusedContainerColor = Color.White.copy(alpha = 0.09f),
+                            unfocusedContainerColor = Color.White.copy(alpha = 0.06f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
 
@@ -874,14 +1006,14 @@ private fun ArtistDetailSheetLayout(
                     ArtworkImage(
                         url = com.example.ui.components.rememberCanonicalArtUrl(track),
                         contentDescription = track.title,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(3.dp),
                         modifier = Modifier.fillMaxSize()
                     )
                     if (isCurrent) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(3.dp))
                                 .background(Color.Black.copy(alpha = 0.5f)),
                             contentAlignment = Alignment.Center
                         ) {

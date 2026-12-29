@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.ui.graphics.compositeOver
 import com.example.ui.components.mxMarquee
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.animation.animateColorAsState
@@ -277,7 +278,7 @@ fun MxSectionHeader(
     }
 }
 
-/** Rounded square holding an icon, tinted with the brand colour: the leading mark of settings and list rows. */
+/** Solid Material 3 circle holding an icon: the leading mark of settings and list rows. No transparency. */
 @Composable
 fun MxIconBadge(
     icon: ImageVector,
@@ -285,17 +286,24 @@ fun MxIconBadge(
     size: Dp = 44.dp,
     tint: Color = MaterialTheme.colorScheme.primary
 ) {
+    val scheme = MaterialTheme.colorScheme
+    // three container roles, picked from the icon so each category keeps its own colour
+    val (container, content) = when (Math.floorMod(icon.name.hashCode(), 3)) {
+        0 -> scheme.primaryContainer to scheme.onPrimaryContainer
+        1 -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        else -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+    }
     Box(
         modifier = modifier
             .size(size)
-            // glass tile: translucent top-lit fill + hairline, like the icon tiles in the Settings reference
-            .glassControl(androidx.compose.foundation.shape.RoundedCornerShape(size * 0.32f)),
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(container.compositeOver(scheme.surface)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (tint == MaterialTheme.colorScheme.primary) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.95f) else tint,
+            tint = if (tint == scheme.primary) content else tint,
             modifier = Modifier.size(size * 0.5f)
         )
     }

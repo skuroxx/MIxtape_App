@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -112,7 +113,7 @@ fun LargeScreenHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .screenHeaderPanel()
+            .then(if (glassPanel) Modifier.screenHeaderPanel() else Modifier.background(MaterialTheme.colorScheme.background))
             .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
             .padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -204,24 +205,36 @@ fun HeaderIconButton(
     }
 }
 
-/** Header button showing the user's first letter on a colour picked from their name (same name, same colour). Opens Settings. */
+/** Optional callback invoked when the user double-taps the profile icon (opens Cinematic Mode Beta). */
+val LocalOnOpenCinematicMode = androidx.compose.runtime.compositionLocalOf<(() -> Unit)?> { null }
+
+/** Header button showing the user's first letter on a colour picked from their name (same name, same colour). Tap opens Settings; double-tap opens Cinematic Mode (Beta). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun UserInitialButton(name: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val n = name.trim().ifBlank { "Listener" }
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.background.luminance() < 0.5f
+    val openCinematic = LocalOnOpenCinematicMode.current
     // Material 3 tonal avatar: a solid primary ring (primary IS the playing song's colour, so the ring follows the
     // song and glides between songs), a small gap, then a tonal container disc with on-container initials.
     val ring = scheme.primary
     val container = androidx.compose.ui.graphics.lerp(scheme.surfaceContainerHighest, ring, if (dark) 0.30f else 0.22f)
     val onContainer = if (dark) androidx.compose.ui.graphics.lerp(ring, Color.White, 0.65f)
     else androidx.compose.ui.graphics.lerp(ring, Color.Black, 0.55f)
+    // the picture chosen in Settings; its timestamp in the cache key makes a new pick show at once
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val avatarFile = java.io.File(context.filesDir, "profile_avatar.jpg")
+    val avatarStamp = avatarFile.lastModified() // 0 when there is no picture
     Box(
         modifier = modifier
             .size(46.dp)
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
             .background(container)
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onDoubleClick = openCinematic
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -229,6 +242,18 @@ fun UserInitialButton(name: String, onClick: () -> Unit, modifier: Modifier = Mo
             color = onContainer,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold)
         )
+        if (avatarStamp > 0L) {
+            coil.compose.AsyncImage(
+                model = coil.request.ImageRequest.Builder(context)
+                    .data(avatarFile)
+                    .memoryCacheKey("pfp_$avatarStamp")
+                    .diskCacheKey("pfp_$avatarStamp")
+                    .build(),
+                contentDescription = "Profile picture",
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+        }
     }
 }
 

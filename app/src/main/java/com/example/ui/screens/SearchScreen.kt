@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.draw.blur
 import com.example.ui.components.mxMarquee
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.ui.draw.drawWithContent
@@ -282,7 +283,6 @@ fun SearchScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .screenHeaderPanel()
                 .statusBarsPadding()
                 .padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -393,6 +393,7 @@ fun SearchScreen(
                     contentType = { _, _ -> "song_row" }
                 ) { _, track ->
                     com.example.ui.components.FlatSongRow(
+                        kind = "Song",
                         track = track,
                         isCurrentTrack = playbackState.currentTrack?.videoId == track.videoId,
                         isPlaying = playbackState.isPlaying,
@@ -716,6 +717,7 @@ fun SearchScreen(
                                     contentType = { _, _ -> "song_row" }
                                 ) { _, track ->
                                     com.example.ui.components.FlatSongRow(
+                                        kind = "Song",
                                         track = track,
                                         isCurrentTrack = playbackState.currentTrack?.videoId == track.videoId,
                                         isPlaying = playbackState.isPlaying,
@@ -760,6 +762,7 @@ fun SearchScreen(
                                 contentType = { _, _ -> "song_row" }
                             ) { _, track ->
                                 com.example.ui.components.FlatSongRow(
+                                    kind = "Song",
                                     track = track,
                                     isCurrentTrack = playbackState.currentTrack?.videoId == track.videoId,
                                     isPlaying = playbackState.isPlaying,
@@ -886,7 +889,7 @@ private fun BrowseTile(spec: GenreTileSpec, onClick: () -> Unit, modifier: Modif
     Box(
         modifier = modifier
             .aspectRatio(1.6f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 Brush.linearGradient(
                     listOf(spec.color, androidx.compose.ui.graphics.lerp(spec.color, Color.Black, 0.38f))
@@ -961,15 +964,43 @@ private fun Material3TopResultCard(
         }
     }
 
-    ElevatedCard(
-        onClick = onCardClick,
-        shape = MxShape.slab,
-        colors = CardDefaults.elevatedCardColors(containerColor = Mx.slab),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 0.dp),
+    val cardShape = RoundedCornerShape(26.dp)
+    val ink = MaterialTheme.colorScheme.onSurface
+    // rises into place whenever the top result changes
+    val rise = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(artworkUrl, title) {
+        rise.snapTo(0f)
+        rise.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.75f, stiffness = 300f))
+    }
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                alpha = rise.value.coerceIn(0f, 1f)
+                translationY = (1f - rise.value) * 24.dp.toPx()
+            }
+            .clip(cardShape)
+            .background(ink.copy(alpha = 0.08f))
+            .border(
+                1.dp,
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.8f), ink.copy(alpha = 0.06f))
+                ),
+                cardShape
+            )
+            .clickable(onClick = onCardClick)
             .testTag("search_top_result_card")
     ) {
+        coil.compose.AsyncImage(
+            model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                .data(artworkUrl).size(40).crossfade(300).build(),
+            contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            alpha = 0.55f,
+            modifier = Modifier.matchParentSize()
+                .then(if (com.example.ui.theme.LocalLightweightEffects.current) Modifier else Modifier.blur(36.dp))
+        )
+        Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.42f)))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -980,7 +1011,7 @@ private fun Material3TopResultCard(
                 url = artworkUrl,
                 contentDescription = title,
                 shape = if (isArtist) CircleShape else MxShape.cover,
-                modifier = Modifier.size(76.dp)
+                modifier = Modifier.size(92.dp)
             )
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1049,8 +1080,8 @@ private fun SearchResultsTabRow(
 ) {
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(
             items = SearchCategory.entries,
@@ -1072,38 +1103,29 @@ private fun SearchTabChip(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
+    val bgColor by animateColorAsState(
+        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+        animationSpec = tween(180),
+        label = "search_tab_bg"
+    )
     val labelColor by animateColorAsState(
-        targetValue = if (isSelected) Mx.ink else Mx.mist,
+        targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
         animationSpec = tween(180),
         label = "search_tab_label"
     )
-    val lineColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        animationSpec = tween(180),
-        label = "search_tab_line"
-    )
-    Column(
+    Box(
         modifier = Modifier
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .clip(RoundedCornerShape(50))
+            .background(bgColor)
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f), RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium),
             color = labelColor
-        )
-        Spacer(Modifier.height(6.dp))
-        Box(
-            Modifier
-                .height(3.dp)
-                .width(22.dp)
-                .clip(CircleShape)
-                .background(lineColor)
         )
     }
 }
@@ -1123,18 +1145,25 @@ private fun SearchPillBar(
 ) {
     val shape = CircleShape
     val focused = isFocused && !hideCursor
-    val borderColor by animateColorAsState(
-        targetValue = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
-        animationSpec = tween(200),
+    val glow by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = tween(260),
         label = "search_border"
     )
-    // A quiet slab with a leading magnifier; the border lights up in the brand colour while typing.
+    val ink = MaterialTheme.colorScheme.onSurface
+    val edge = androidx.compose.ui.graphics.Brush.horizontalGradient(
+        listOf(
+            androidx.compose.ui.graphics.lerp(ink.copy(alpha = 0.12f), MaterialTheme.colorScheme.primary, glow),
+            androidx.compose.ui.graphics.lerp(ink.copy(alpha = 0.06f), MaterialTheme.colorScheme.tertiary, glow)
+        )
+    )
+    // A glass pill with a leading magnifier; its edge lights up in the song colours while typing.
     Row(
         modifier = modifier
-            .height(52.dp)
+            .height(56.dp)
             .clip(shape)
-            .background(Mx.slabHigh)
-            .border(1.5.dp, borderColor, shape)
+            .background(ink.copy(alpha = 0.08f))
+            .border(1.5.dp, edge, shape)
             .padding(start = 16.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

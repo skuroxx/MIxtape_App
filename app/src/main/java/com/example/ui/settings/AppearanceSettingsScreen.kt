@@ -69,6 +69,8 @@ fun AppearanceSettingsScreen(
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingDropdownRow(
                     title = "Theme mode",
                     description = "System follows your phone. AMOLED uses pure black.",
@@ -79,8 +81,7 @@ fun AppearanceSettingsScreen(
                     onSelect = { onUpdateSettings(settings.copy(themeMode = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 val activeUiTheme = com.example.ui.theme.normalizeUiTheme(settings.uiTheme)
                 SettingDropdownRow(
                     title = "UI Theme",
@@ -96,8 +97,7 @@ fun AppearanceSettingsScreen(
                     onSelect = { onUpdateSettings(settings.copy(uiTheme = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingDropdownRow(
                     title = "Lyrics text style",
                     description = "Choose typography personality for synced and static lyrics",
@@ -108,8 +108,7 @@ fun AppearanceSettingsScreen(
                     onSelect = { onUpdateSettings(settings.copy(lyricsTextStyle = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Bold Fonts & Rich Typography",
                     description = "Makes all headings, body text and synchronized lyrics thicker and bolder",
@@ -118,8 +117,7 @@ fun AppearanceSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(useBoldFonts = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Adapt to song colours",
                     description = "On: the app takes the colour of the cover that is playing. Off: your accent palette is used everywhere.",
@@ -128,8 +126,7 @@ fun AppearanceSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(albumArtExtractionEnabled = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 val paletteNames = PresetPalettes.keys.toList()
                 SettingDropdownRow(
                     title = "Accent palette",
@@ -149,8 +146,7 @@ fun AppearanceSettingsScreen(
                     onSelect = { onUpdateSettings(settings.copy(selectedPalette = it, albumArtExtractionEnabled = false)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 val isMaterial3 = com.example.ui.theme.isMaterial3UiTheme(settings.uiTheme)
                 SettingSwitchRow(
                     title = "iOS-Style Translucent Material",
@@ -162,8 +158,7 @@ fun AppearanceSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(iosTranslucentMaterial = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Lightweight / Classic Effects",
                     description = "Turn off live Haze blur, Liquid Glass refraction, and GPU swirl shaders for locked 60/120fps and lower battery use",
@@ -172,8 +167,7 @@ fun AppearanceSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(lightweightEffects = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Dynamic Song Wallpaper",
                     description = "Tint background atmosphere, seekbars, and glows with current song colors",
@@ -181,6 +175,8 @@ fun AppearanceSettingsScreen(
                     checked = settings.dynamicWallpaperEnabled,
                     onCheckedChange = { onUpdateSettings(settings.copy(dynamicWallpaperEnabled = it)) }
                 )
+            }
+                }
             }
 
             item {
@@ -195,6 +191,8 @@ fun AppearanceSettingsScreen(
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 val isMaterial3 = com.example.ui.theme.isMaterial3UiTheme(settings.uiTheme)
                 SettingSwitchRow(
                     title = "Modern Floating Docks Navigation",
@@ -206,8 +204,7 @@ fun AppearanceSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(floatingDockNavigation = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Hide Navigation Tabs",
                     description = "Hide bottom tabs for an edge-to-edge, distraction-free viewing experience",
@@ -216,18 +213,39 @@ fun AppearanceSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(hideNavigationTabs = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
-                    title = "Mini Player Squircle Artwork",
-                    description = "Keep mini player album art strictly static squircle with no rotating or spinning animation",
+                    title = "Edge to Edge Mini Player Artwork",
+                    description = "Let the cover fill the end of the mini player. Off puts it inside with a margin",
+                    leadingIcon = Icons.Default.Animation,
+                    checked = settings.miniPlayerEdgeArt,
+                    onCheckedChange = { onUpdateSettings(settings.copy(miniPlayerEdgeArt = it)) }
+                )
+            }
+                    SettingSlot {
+                SettingSwitchRow(
+                    title = "Square Mini Player Artwork",
+                    enabled = !settings.miniPlayerEdgeArt,
+                    disabledReason = "Turn off Edge to Edge Mini Player Artwork first.",
+                    description = "Use a square cover in the mini player instead of a circle",
                     leadingIcon = Icons.Default.Square,
                     checked = settings.miniPlayerSquircle,
                     onCheckedChange = { onUpdateSettings(settings.copy(miniPlayerSquircle = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
+                SettingDropdownRow(
+                    title = "Mini Player Seekbar",
+                    description = "Show song progress as a ring around the cover, a half ring, a bottom line, or not at all",
+                    leadingIcon = Icons.Default.Animation,
+                    options = com.example.data.model.MiniSeekStyle.entries,
+                    selected = com.example.data.model.MiniSeekStyle.from(settings.miniSeekStyle),
+                    optionLabel = { it.label },
+                    optionSubtitle = { it.blurb },
+                    onSelect = { onUpdateSettings(settings.copy(miniSeekStyle = it.name)) }
+                )
+            }
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Swipe Mini Player to Skip",
                     description = "Swipe left/right on the mini player to change tracks, or swipe down to pause",
@@ -236,8 +254,7 @@ fun AppearanceSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(miniPlayerSwipeSkip = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Tap Mini Player Cover for Lyrics",
                     description = "Tapping the mini player cover opens Now Playing straight to live lyrics",
@@ -246,12 +263,16 @@ fun AppearanceSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(miniPlayerCoverOpensLyrics = it)) }
                 )
             }
+                }
+            }
 
             item {
                 SettingCategoryHeader(title = "Artwork & Dynamic Canvas")
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingDropdownRow(
                     title = "Artwork Resolution",
                     description = "Choose cover art sharpness. Lower resolutions reduce RAM and GPU usage.",
@@ -267,8 +288,7 @@ fun AppearanceSettingsScreen(
                     }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Full-Screen Edge-to-Edge Artwork",
                     description = "Bleed static and animated cover art edge-to-edge behind the player controls",
@@ -277,8 +297,7 @@ fun AppearanceSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(fullScreenArtwork = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "AMOLED Black (Classic Artwork)",
                     description = "Pure black Now Playing background when edge-to-edge artwork is off",
@@ -287,18 +306,16 @@ fun AppearanceSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(classicAmoledBackground = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
-                    title = "Gradient Blur on Canvas",
-                    description = "Seamlessly blend video canvas bottom into ambient background gradients",
+                    title = "Gradient Blur on Artwork",
+                    description = "Soften the lower part of the cover while no video is playing",
                     leadingIcon = Icons.Default.Gradient,
                     checked = settings.gradientBlurCanvas,
                     onCheckedChange = { onUpdateSettings(settings.copy(gradientBlurCanvas = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Tactile Haptics",
                     description = "Subtle tactile click feedback for scrubbing seekbars and tapping buttons",
@@ -307,12 +324,16 @@ fun AppearanceSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(tactileHapticsEnabled = it)) }
                 )
             }
+                }
+            }
 
             item {
                 SettingCategoryHeader(title = "Album Screen")
             }
 
             item {
+                SettingGroup {
+                    SettingSlot {
                 SettingSwitchRow(
                     title = "Album Layout",
                     description = "Square edge-to-edge cover that melts into the cover colour, centred title, Shuffle / Play / Add buttons. Off = the classic album header",
@@ -321,8 +342,7 @@ fun AppearanceSettingsScreen(
                     onCheckedChange = { onUpdateSettings(settings.copy(albumAppleLayout = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingDropdownRow(
                     title = "Album Colour",
                     description = "Where the album page colour comes from: the cover as it is, a more vivid version, a dark tint of it, or plain black",
@@ -335,8 +355,7 @@ fun AppearanceSettingsScreen(
                     onSelect = { onUpdateSettings(settings.copy(albumColorMode = it)) }
                 )
             }
-
-            item {
+                    SettingSlot {
                 SettingDropdownRow(
                     title = "Album Track Rows",
                     description = "Show a track number or a small cover at the start of each song",
@@ -348,6 +367,8 @@ fun AppearanceSettingsScreen(
                     disabledReason = "Turn on Album Layout first.",
                     onSelect = { onUpdateSettings(settings.copy(albumTrackStyle = it)) }
                 )
+            }
+                }
             }
         }
     }

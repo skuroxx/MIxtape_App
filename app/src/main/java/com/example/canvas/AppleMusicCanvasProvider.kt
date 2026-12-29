@@ -57,6 +57,177 @@ class AppleMusicCanvasProvider(
         null
     }
 
+    /**
+     * Fetches the artist's own Apple Music editorial video/artwork (NOT a top song's motion artwork).
+     * Mirrors SimpMusic's `lyricsCanvasRepository.getArtistEditorial(artistName)`.
+     */
+    suspend fun fetchArtistEditorial(artistName: String): Result<ArtistEditorial?> = suspendRunCatching {
+        val cleaned = artistName.trim()
+        if (cleaned.isBlank()) return@suspendRunCatching null
+        val custom = developerToken()?.takeIf { it.isNotBlank() }
+        val token = custom ?: activePublicToken()
+        val sf = storefront().ifBlank { "us" }.lowercase(Locale.ROOT)
+
+        val primary = searchArtistEditorial(token, sf, cleaned)
+        if (primary != null && primary.hasVideo) return@suspendRunCatching primary
+
+        if (sf != "us") {
+            val usFallback = searchArtistEditorial(token, "us", cleaned)
+            if (usFallback != null && (usFallback.hasVideo || primary == null)) {
+                return@suspendRunCatching usFallback
+            }
+        }
+        primary
+    }
+
+    private suspend fun searchArtistEditorial(token: String, sf: String, artistName: String): ArtistEditorial? {
+        val url = "$AMP_BASE_URL/v1/catalog/$sf/search".toHttpUrl().newBuilder()
+            .addQueryParameter("term", artistName)
+            .addQueryParameter("types", "artists")
+            .addQueryParameter("limit", "5")
+            .addQueryParameter("extend", "editorialVideo,editorialArtwork")
+            .build()
+
+        val json = get(url, token) ?: return null
+        val data = json.optJSONObject("results")?.optJSONObject("artists")?.optJSONArray("data") ?: return null
+
+        var bestItem: JSONObject? = null
+        var bestScore = -1
+        val targetNorm = artistName.trim().lowercase(Locale.ROOT)
+
+        for (i in 0 until data.length()) {
+            val item = data.optJSONObject(i) ?: continue
+            val attrs = item.optJSONObject("attributes") ?: continue
+            val candName = attrs.optString("name").trim()
+            if (candName.isBlank()) continue
+            val candNorm = candName.lowercase(Locale.ROOT)
+            val score = when {
+                candNorm == targetNorm -> 100
+                CanvasValidator.artistMatches(artistName, candName) -> 70 - i
+                else -> -1
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestItem = item
+            }
+        }
+
+        val chosen = bestItem ?: return null
+        val artistId = chosen.optString("id").trim()
+        val attrs = chosen.optJSONObject("attributes") ?: return null
+        val matchedName = attrs.optString("name").ifBlank { artistName }
+
+        var ev = attrs.optJSONObject("editorialVideo")
+        var ea = attrs.optJSONObject("editorialArtwork")
+
+        // Search responses often omit editorialVideo until the artist resource is queried directly.
+        if ((ev == null || !hasAnyArtistVideo(ev)) && artistId.isNotBlank()) {
+            val detailUrl = "$AMP_BASE_URL/v1/catalog/$sf/artists/$artistId".toHttpUrl().newBuilder()
+                .addQueryParameter("extend", "editorialVideo,editorialArtwork")
+                .build()
+            val detailJson = get(detailUrl, token)
+            val detailAttrs = detailJson?.optJSONArray("data")?.optJSONObject(0)?.optJSONObject("attributes")
+            if (detailAttrs != null) {
+                ev = detailAttrs.optJSONObject("editorialVideo") ?: ev
+                ea = detailAttrs.optJSONObject("editorialArtwork") ?: ea
+            }
+        }
+
+        val squareUrl = pickVideoUrl(ev, "motionArtistSquare1x1", "motionDetailSquare", "motionSquareVideo1x1")
+        val tallUrl = pickVideoUrl(ev, "motionDetailTall", "motionTallVideo3x4", "motionDetailRaw")
+        val wideUrl = pickVideoUrl(ev, "motionArtistWide16x9", "motionArtistFullscreen16x9")
+        val heroImage = pickEditorialImageUrl(ea)
+        val (logoUrl, logoAccentHex) = pickEditorialLogo(ea)
+
+        com.example.security.SafeLog.d(
+            "AppleArtistEditorial",
+            "artist='$artistName' matched='$matchedName' id=$artistId sf=$sf square=${squareUrl != null} tall=${tallUrl != null} wide=${wideUrl != null} logo=${logoUrl != null}"
+        )
+
+        if (squareUrl == null && tallUrl == null && wideUrl == null && heroImage == null && logoUrl == null) return null
+        return ArtistEditorial(
+            artistName = matchedName,
+            squareVideoUrl = squareUrl,
+            tallVideoUrl = tallUrl,
+            wideVideoUrl = wideUrl,
+            heroImageUrl = heroImage,
+            logoUrl = logoUrl,
+            logoAccentHex = logoAccentHex
+        )
+    }
+
+    private fun hasAnyArtistVideo(ev: JSONObject): Boolean =
+        pickVideoUrl(
+            ev,
+            "motionArtistSquare1x1", "motionDetailSquare", "motionSquareVideo1x1",
+            "motionDetailTall", "motionTallVideo3x4", "motionDetailRaw",
+            "motionArtistWide16x9", "motionArtistFullscreen16x9"
+        ) != null
+
+    private fun pickVideoUrl(ev: JSONObject?, vararg keys: String): String? {
+        if (ev == null) return null
+        for (key in keys) {
+            val node = ev.optJSONObject(key) ?: continue
+            val url = node.optString("video").takeIf { it.startsWith("https://") }
+                ?: node.optString("videoUrl").takeIf { it.startsWith("https://") }
+                ?: node.optString("hlsUrl").takeIf { it.startsWith("https://") }
+                ?: node.optString("url").takeIf { it.startsWith("https://") }
+            if (url != null) return url
+        }
+        return null
+    }
+
+    private fun pickEditorialLogo(ea: JSONObject?): Pair<String?, String?> {
+        if (ea == null) return null to null
+        // Apple Music stores artist wordmarks under these editorialArtwork keys (varies by artist/storefront).
+        val keys = listOf(
+            "musicContentColorLogoTrimmed",
+            "contentLogo",
+            "contentLogoTrimmed",
+            "brandLogo",
+            "nameLogo",
+            "artistLogo"
+        )
+        for (key in keys) {
+            val node = ea.optJSONObject(key) ?: continue
+            val raw = node.optString("url")
+            if (!raw.startsWith("https://")) continue
+            val w = node.optInt("width", 1200).coerceIn(400, 1600)
+            val h = node.optInt("height", 400).coerceIn(150, 800)
+            // Apple Music logos must be requested as PNG to preserve alpha transparency;
+            // JPEG/default responses fill transparent areas with a solid white rectangle.
+            val pngTemplate = raw
+                .replace("{w}", w.toString())
+                .replace("{h}", h.toString())
+                .replace("{f}", "png")
+                .replace("{c}", "bb")
+            val url = pngTemplate.replace(Regex("""\.(jpe?g|webp)(?=\?|$)""", RegexOption.IGNORE_CASE), ".png")
+            val hex = node.optString("bgColor").takeIf { it.isNotBlank() }
+                ?: node.optString("textColor1").takeIf { it.isNotBlank() }
+            return url to hex
+        }
+        return null to null
+    }
+
+    private fun pickEditorialImageUrl(ea: JSONObject?): String? {
+        if (ea == null) return null
+        val keys = listOf(
+            "centeredFullscreenBackground",
+            "bannerUber",
+            "storeFlowcase",
+            "subscriptionHero",
+            "staticDetailTall",
+            "staticDetailSquare"
+        )
+        for (key in keys) {
+            val raw = ea.optJSONObject(key)?.optString("url").orEmpty()
+            if (raw.startsWith("https://")) {
+                return raw.replace("{w}", "1200").replace("{h}", "1200")
+            }
+        }
+        return null
+    }
+
     // Locked: songs looked up at the same time must wait for one scrape, not fall back to the expired built-in token.
     private suspend fun activePublicToken(): String = tokenLock.withLock {
         livePublicToken?.takeIf { !isJwtExpired(it) }

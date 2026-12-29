@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.border
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.CornerRadius
@@ -64,6 +66,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
@@ -118,6 +121,7 @@ import com.example.data.playlist.SavedPlaylist
 import com.example.ui.components.ArtworkImage
 import com.example.ui.components.TrackRowItem
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     likedTracks: List<TrackItem>,
@@ -226,6 +230,13 @@ fun LibraryScreen(
                 subtitle = "${likedTracks.size} liked, ${savedPlaylists.size} playlists, ${downloadedTracks.size} offline",
                 enableAuraGlow = false,
                 glassPanel = false,
+                leading = {
+                    com.example.ui.components.UserInitialButton(
+                        name = userName,
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("library_settings_button")
+                    )
+                },
                 actions = {
                     if (onOpenStats != null) {
                         HeaderIconButton(
@@ -252,17 +263,12 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    com.example.ui.components.UserInitialButton(
-                        name = userName,
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("library_settings_button")
-                    )
                 }
             )
 
             if (isNetworkOffline && selectedCategory != 5) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     onClick = { selectedCategory = 5 },
                     modifier = Modifier
@@ -278,35 +284,41 @@ fun LibraryScreen(
                 }
             }
 
-            // Compact filter chips (icon, name, count). The old 124 x 88 dp cards were wider than a third of the screen, so
-            // the third one was always cut off at the edge and the row looked broken.
+            // Segmented M3 pill chip row (icon, name, count).
             val chipBounds = remember { androidx.compose.runtime.mutableStateMapOf<Any, Pair<Float, Float>>() }
             val pill = chipBounds[selectedCategory]
             val pillX by androidx.compose.animation.core.animateFloatAsState(pill?.first ?: 0f, label = "pill_x")
             val pillW by androidx.compose.animation.core.animateFloatAsState(pill?.second ?: 0f, label = "pill_w")
-            val pillColor = Mx.ink
-            androidx.compose.foundation.layout.Row(
+            val pillColor = MaterialTheme.colorScheme.primaryContainer
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp)
-                    .horizontalScroll(chipScroll)
-                    .padding(horizontal = 16.dp)
-                    .drawBehind {
-                        val h = 36.dp.toPx()
-                        drawRoundRect(pillColor, Offset(pillX, (size.height - h) / 2f), Size(pillW, h), CornerRadius(h / 2f))
-                    },
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 4.dp)
             ) {
-                collections.forEach { c ->
-                    CollectionChip(
-                        collection = c,
-                        selected = c.id == selectedCategory,
-                        onClick = { selectedCategory = c.id },
-                        modifier = Modifier.onGloballyPositioned {
-                            chipBounds[c.id] = it.positionInParent().x to it.size.width.toFloat()
-                        }
-                    )
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(chipScroll)
+                        .drawBehind {
+                            val h = 36.dp.toPx()
+                            drawRoundRect(pillColor, Offset(pillX, (size.height - h) / 2f), Size(pillW, h), CornerRadius(h / 2f))
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    collections.forEach { c ->
+                        CollectionChip(
+                            collection = c,
+                            selected = c.id == selectedCategory,
+                            onClick = { selectedCategory = c.id },
+                            modifier = Modifier.onGloballyPositioned {
+                                chipBounds[c.id] = it.positionInParent().x to it.size.width.toFloat()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -557,59 +569,174 @@ fun LibraryScreen(
     }
 
     if (showImportDialog) {
-        androidx.compose.material3.AlertDialog(
+        androidx.compose.material3.ModalBottomSheet(
             onDismissRequest = { showImportDialog = false },
-            title = {
-                Text("Import playlist", style = MaterialTheme.typography.headlineSmall, color = Mx.ink)
-            },
-            text = {
-                Column {
-                    Text(
-                        "Paste a link to a Spotify or YouTube Music playlist to resolve and play all tracks in Mixtape.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Mx.mist
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    androidx.compose.material3.OutlinedTextField(
-                        value = importInputUrl,
-                        onValueChange = { importInputUrl = it },
-                        placeholder = { Text("https://open.spotify.com/playlist/... or https://music.youtube.com/playlist?list=...", fontSize = 12.sp) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = MxShape.control,
-                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = Mx.fog,
-                            focusedTextColor = Mx.ink,
-                            unfocusedTextColor = Mx.ink
-                        )
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (importInputUrl.isNotBlank()) {
-                            onImportPlaylist?.invoke(importInputUrl.trim())
-                            selectedCategory = 0 // the imported playlist appears under Playlists
-                            showImportDialog = false
-                            importInputUrl = ""
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    shape = MxShape.pill
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { com.example.ui.theme.MxSheetHandle() }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text("Import")
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Import playlist",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "Spotify or YouTube Music links",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showImportDialog = false }) {
-                    Text("Cancel", color = Mx.mist)
+
+                // Supported source badges
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFF1DB954).copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            "Spotify",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFF1DB954),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                    androidx.compose.material3.Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFFFF0033).copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            "YouTube Music",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFFFF4D6D),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
                 }
-            },
-            containerColor = Mx.slab,
-            shape = MxShape.hero
-        )
+
+                androidx.compose.material3.OutlinedTextField(
+                    value = importInputUrl,
+                    onValueChange = { importInputUrl = it },
+                    placeholder = {
+                        Text(
+                            "Paste playlist URL...",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(50),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                    )
+                )
+
+                val spotifyContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+                val mine by androidx.compose.runtime.produceState<List<Pair<String, String>>?>(null) {
+                    value = com.example.canvas.CanvasServices.spotifyPlaylists(spotifyContext)
+                }
+
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            if (mine == null) "Sign in to Spotify in Settings → Connections to sync your playlists."
+                            else "Your Spotify library",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (mine != null) {
+                            Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    onImportPlaylist?.invoke("https://open.spotify.com/collection/tracks")
+                                    selectedCategory = 0
+                                    showImportDialog = false
+                                }) { Text("Sync Liked Songs (Spotify)", fontWeight = FontWeight.SemiBold) }
+                                if (mine!!.isNotEmpty()) {
+                                    androidx.compose.material3.TextButton(onClick = {
+                                        mine?.forEach { (_, id) ->
+                                            onImportPlaylist?.invoke("https://open.spotify.com/playlist/$id")
+                                        }
+                                        selectedCategory = 0
+                                        showImportDialog = false
+                                    }) { Text("Sync all Spotify playlists (${mine!!.size})", fontWeight = FontWeight.SemiBold) }
+                                }
+                                mine?.forEach { (name, id) ->
+                                    androidx.compose.material3.TextButton(onClick = {
+                                        onImportPlaylist?.invoke("https://open.spotify.com/playlist/$id")
+                                        selectedCategory = 0
+                                        showImportDialog = false
+                                    }) { Text(name) }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    androidx.compose.material3.FilledTonalButton(
+                        onClick = { showImportDialog = false },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) { Text("Cancel") }
+                    Button(
+                        onClick = {
+                            if (importInputUrl.isNotBlank()) {
+                                onImportPlaylist?.invoke(importInputUrl.trim())
+                                selectedCategory = 0
+                                showImportDialog = false
+                                importInputUrl = ""
+                            }
+                        },
+                        enabled = importInputUrl.isNotBlank(),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) { Text("Import", fontWeight = FontWeight.SemiBold) }
+                }
+            }
+        }
     }
 
     selectedAlbumName?.let { albumName ->
@@ -619,15 +746,18 @@ fun LibraryScreen(
         @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
         androidx.compose.material3.ModalBottomSheet(
             onDismissRequest = { selectedAlbumName = null },
-            containerColor = com.example.ui.components.frostedSlab(com.example.ui.theme.Mx.slab),
+            containerColor = com.example.ui.theme.Mx.slab,
             contentColor = com.example.ui.theme.Mx.ink,
             shape = com.example.ui.theme.MxShape.sheet,
             dragHandle = { com.example.ui.theme.MxSheetHandle() }
         ) {
-            com.example.ui.components.FrostedWindowBackdrop()
+            androidx.compose.runtime.CompositionLocalProvider(com.example.ui.theme.LocalMaterial3Ui provides true) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // long albums must scroll, or the songs past the screen cannot be reached
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 24.dp)
             ) {
@@ -653,6 +783,7 @@ fun LibraryScreen(
                         onMoreClick = { albumSheetTrack = track }
                     )
                 }
+            }
             }
         }
     }
@@ -698,7 +829,7 @@ private fun CollectionChip(collection: LibraryCollection, selected: Boolean, onC
         label = "collection_bg"
     )
     val fg by androidx.compose.animation.animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.background else Mx.mist,
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = com.example.ui.components.MxMotion.small(),
         label = "collection_fg"
     )
@@ -1010,19 +1141,15 @@ private fun PlaylistRow(
     androidx.compose.foundation.layout.Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 5.dp)
-            // liquid-glass card per playlist; the clip lives in glassCard, so the ripple-free tap stays inside it
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(60.dp)
-                .clip(MxShape.cover)
+                .size(64.dp)
+                .clip(RoundedCornerShape(3.dp))
                 .background(Mx.slabHigh)
         ) { cover() }
         Column(modifier = Modifier.weight(1f)) {
@@ -1061,7 +1188,7 @@ private fun CoverTile(
     isExplicit: Boolean = false,
     cover: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
 ) {
-    val coverShape = if (isCircle) CircleShape else androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    val coverShape = if (isCircle) CircleShape else MxShape.cover
     Column(
         modifier = modifier
             .fillMaxWidth()

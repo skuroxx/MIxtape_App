@@ -67,30 +67,3 @@ internal fun AutoEqTuningSection(profile: EqProfile, base: AutoEqProfile, enable
         }
     }
 }
-
-private val BANDS = floatArrayOf(25f, 40f, 63f, 100f, 160f, 250f, 400f, 630f, 1000f, 1600f, 2500f, 4000f, 6300f, 10000f, 16000f)
-
-/** 15-band graphic EQ, stored as the profile's custom bands. */
-@Composable
-internal fun GraphicEqSection(profile: EqProfile, enabled: Boolean, edit: ((EqProfile) -> EqProfile) -> Unit) {
-    val current = remember(profile.customEq) {
-        if (profile.customEq.isBlank()) emptyList() else AutoEqParser.parse(profile.customEq, "Custom").profile?.filters().orEmpty()
-    }
-    val isGraphic = current.size == BANDS.size && current.indices.all { current[it].freqHz == BANDS[it] }
-    val gains = FloatArray(BANDS.size) { if (isGraphic) current[it].gainDb else 0f }
-
-    fun save(g: FloatArray) {
-        val f = BANDS.indices.map { AutoEqFilter(AutoEqFilter.Type.PEAKING, BANDS[it], g[it], 2.15f) }
-        val pre = -AutoEqProfile.peakGainDb(f, 48000).coerceAtLeast(0f)
-        edit { it.copy(customEnabled = true, customEq = AutoEqProfile("Custom", pre, false, f).toText()) }
-    }
-
-    if (current.isNotEmpty() && !isGraphic) {
-        Text("Moving a slider replaces your custom parametric bands.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-    }
-    BANDS.forEachIndexed { i, hz ->
-        val label = if (hz >= 1000f) "${java.text.DecimalFormat("0.#").format(hz / 1000f)} kHz" else "${hz.toInt()} Hz"
-        LevelSlider(label, gains[i], -12f..12f, "dB", enabled) { v -> save(gains.copyOf().also { it[i] = v }) }
-    }
-    TextButton(onClick = { save(FloatArray(BANDS.size)) }, enabled = enabled) { Text("Reset to flat") }
-}

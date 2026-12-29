@@ -1,8 +1,10 @@
 package com.example.ui.components
 
+import coil.imageLoader
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -198,7 +200,6 @@ fun PlayerBackdrop(
     val artworkResPx = chainResPx
     var lastHeroCacheKey by remember { mutableStateOf<coil.memory.MemoryCache.Key?>(null) }
     var lastHeroTrackUrl by remember { mutableStateOf(url) }
-    var lastBlurCacheKey by remember { mutableStateOf<coil.memory.MemoryCache.Key?>(null) }
 
     val heroModel = remember(heroUrl, artworkResPx, caps.isLowRam) {
         ImageRequest.Builder(context)
@@ -209,25 +210,30 @@ fun PlayerBackdrop(
             .crossfade(MxMotion.ARTWORK_MS)
             .build()
     }
-    val blurModel = remember(url) {
-        ImageRequest.Builder(context)
-            .data(url.ifBlank { null })
-            .size(160)
-            .allowRgb565(true)
-            .apply { if (url.isNotBlank() && lastBlurCacheKey != null) placeholderMemoryCacheKey(lastBlurCacheKey) }
-            .crossfade(360)
-            .build()
+    val heroFade = remember(softBlur) { Brush.verticalGradient(*smoothStops(if (softBlur) 0.78f else 0.64f, 1f, rising = false)) }
+
+    // The old cover stays on screen until the new one is decoded, then they cross-dissolve: no blank frame.
+    var shownCover by remember { mutableStateOf<Pair<String, coil.memory.MemoryCache.Key?>>("" to null) }
+    androidx.compose.runtime.LaunchedEffect(heroModel) {
+        val result = context.imageLoader.execute(heroModel)
+        if (result is coil.request.SuccessResult) {
+            shownCover = heroUrl to result.memoryCacheKey
+            lastHeroCacheKey = result.memoryCacheKey
+        } else if (heroIndex < chain.lastIndex) {
+            heroIndex++
+        } else {
+            shownCover = "" to null
+        }
     }
-    val softModel = remember(heroUrl, artworkResPx, softBlur, showHero) {
+
+    val softModel = remember(shownCover.first, artworkResPx, softBlur, showHero) {
         if (!softBlur || !showHero) null
         else ImageRequest.Builder(context)
-            .data(heroUrl.ifBlank { null })
+            .data(shownCover.first.ifBlank { null })
             .size(artworkResPx.coerceAtMost(384))
             .allowRgb565(true)
             .build()
     }
-    val heroFade = remember(softBlur) { Brush.verticalGradient(*smoothStops(if (softBlur) 0.74f else 0.70f, 1f, rising = false)) }
-
     BoxWithConstraints(
         modifier
             .fillMaxSize()
@@ -236,62 +242,24 @@ fun PlayerBackdrop(
             }
     ) {
         val coverW = maxWidth
-        val cover = edgeArtHeightDp(maxWidth.value, maxHeight.value).dp
+        // Portrait: the cover is cropped to fill the top 68% and melts into a dark tint of its own color.
+        val cover = if (maxHeight > maxWidth) maxHeight * 0.68f else edgeArtHeightDp(maxWidth.value, maxHeight.value).dp
 
-        // 2. fluid colour blobs (static gradient wash when static mode is on)
-        Box(
-            Modifier.fillMaxSize().drawBehind {
-                val c1 = c1State.value
-                val c2 = c2State.value
-                val c3 = c3State.value
-                if (staticMode) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to c1.copy(alpha = 0.38f),
-                            0.55f to c2.copy(alpha = 0.22f),
-                            1.0f to c3
-                        )
-                    )
-                    return@drawBehind
-                }
-                val t = phase.value
-                val r = size.maxDimension * 0.78f
-                fun blob(color: Color, cx: Float, cy: Float, a: Float) {
-                    val c = Offset(cx, cy)
-                    drawCircle(
-                        brush = Brush.radialGradient(listOf(color.copy(alpha = a), Color.Transparent), center = c, radius = r),
-                        radius = r, center = c
-                    )
-                }
-                blob(c1, size.width * (0.05f + 0.26f * sin(t * 0.11f)), size.height * (0.12f + 0.12f * cos(t * 0.09f)), 0.80f)
-                blob(c2, size.width * (0.95f + 0.24f * cos(t * 0.08f)), size.height * (0.45f + 0.14f * sin(t * 0.10f)), 0.70f)
-                blob(c1, size.width * (0.35f + 0.28f * sin(t * 0.07f + 2f)), size.height * (1.0f + 0.10f * cos(t * 0.12f)), 0.60f)
-            }
-        )
-
-        // 3. the soft glowing layer behind the cover (RenderEffect blur needs Android 12+ and a capable GPU/RAM; omitted
-        //    on low-RAM & solid mode). Ratios live in AmbientBackdropSpec: 1.5x enlarged, blurred by 16 % of the
-        //    screen's shorter side, saturation 1.25, then a 30 % black scrim so text on top stays readable.
-        if (!staticMode && caps.canUseRenderEffectBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-            val ambientBlur = remember(configuration.screenWidthDp, configuration.screenHeightDp) {
-                AmbientBackdropSpec.blurRadiusDp(minOf(configuration.screenWidthDp, configuration.screenHeightDp).toFloat()).dp
-            }
+        // 2. the floor under the controls: the cover itself, heavily blurred. A tiny decode already reads as a blur
+        //    on every Android version; RenderEffect smooths it further where the device can.
+        if (!staticMode) {
             AsyncImage(
-                model = blurModel,
-                onSuccess = { state -> lastBlurCacheKey = state.result.memoryCacheKey },
+                model = remember(url) {
+                    ImageRequest.Builder(context).data(url.ifBlank { null }).size(32).allowRgb565(true).crossfade(360).build()
+                },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                colorFilter = remember {
-                    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(AmbientBackdropSpec.SATURATION) })
-                },
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { scaleX = AmbientBackdropSpec.SCALE; scaleY = AmbientBackdropSpec.SCALE }
-                    .blur(ambientBlur)
-                    .alpha(AmbientBackdropSpec.LAYER_ALPHA)
+                    .graphicsLayer { scaleX = 1.3f; scaleY = 1.3f }
+                    .then(if (caps.canUseRenderEffectBlur) Modifier.blur(48.dp) else Modifier)
             )
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = AmbientBackdropSpec.SCRIM_ALPHA)))
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.52f)))
         }
 
         // 4. the cover itself
@@ -311,19 +279,14 @@ fun PlayerBackdrop(
                     }
                     .clipToBounds()
             ) {
-                AsyncImage(
-                    model = heroModel,
-                    onSuccess = { state ->
-                        lastHeroCacheKey = state.result.memoryCacheKey
-                        lastHeroTrackUrl = url
+                androidx.compose.animation.AnimatedContent(
+                    targetState = shownCover,
+                    transitionSpec = {
+                        val time = tween<Float>(520, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                        (androidx.compose.animation.fadeIn(time) + androidx.compose.animation.scaleIn(time, initialScale = 1.07f))
+                            .togetherWith(androidx.compose.animation.fadeOut(time))
                     },
-                    onError = { if (heroIndex < chain.lastIndex) heroIndex++ },
-                    placeholder = if (lastHeroCacheKey == null || heroUrl.isBlank()) painterResource(R.drawable.img_disc_placeholder) else null,
-                    error = painterResource(R.drawable.img_disc_placeholder),
-                    fallback = painterResource(R.drawable.img_disc_placeholder),
-                    contentDescription = null,
-                    alignment = Alignment.Center,
-                    contentScale = ContentScale.Crop,
+                    label = "cover_switch",
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -343,9 +306,22 @@ fun PlayerBackdrop(
                                 rotationZ = 0f
                             }
                         }
-                )
+                ) { (cover, key) ->
+                    AsyncImage(
+                        model = remember(cover, key) {
+                            ImageRequest.Builder(context).data(cover.ifBlank { null }).size(artworkResPx.coerceAtMost(1080))
+                                .placeholderMemoryCacheKey(key).build()
+                        },
+                        fallback = painterResource(R.drawable.img_disc_placeholder),
+                        error = painterResource(R.drawable.img_disc_placeholder),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 if (softModel != null) {
-                    SoftBand(softModel, 4.dp, 0.78f, 0.98f)
+                    SoftBand(softModel, 16.dp, 0.68f, 0.84f)
+                    SoftBand(softModel, 44.dp, 0.80f, 0.95f)
                 }
                 Box(
                     Modifier.fillMaxSize().drawBehind {
@@ -365,24 +341,18 @@ fun PlayerBackdrop(
             }
         }
 
-        // 5. scrims drawn in drawBehind so c3State animations never trigger recomposition
+        // 5. neutral shading only (no colour wash): keeps the status bar and the controls readable
         Box(
             Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    val c3 = c3State.value
                     drawRect(
                         Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.50f),
-                            0.08f to Color.Black.copy(alpha = 0.22f),
-                            0.16f to Color.Transparent,
-                            0.52f to Color.Transparent,
-                            0.62f to c3.copy(alpha = 0.06f),
-                            0.72f to c3.copy(alpha = 0.22f),
-                            0.80f to c3.copy(alpha = 0.42f),
-                            0.88f to c3.copy(alpha = 0.64f),
-                            0.95f to c3.copy(alpha = 0.80f),
-                            1f to c3.copy(alpha = 0.88f)
+                            0f to Color.Black.copy(alpha = 0.45f),
+                            0.14f to Color.Transparent,
+                            0.55f to Color.Transparent,
+                            0.70f to Color.Black.copy(alpha = 0.25f),
+                            1f to Color.Black.copy(alpha = 0.40f)
                         )
                     )
                 }

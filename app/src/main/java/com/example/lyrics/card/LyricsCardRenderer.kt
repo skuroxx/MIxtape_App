@@ -276,7 +276,7 @@ object LyricsCardRenderer {
             val coverLeft = (w - songCoverSize) / 2f
             val coverTop = if (story) h * 0.20f else h * 0.14f
             val coverRect = RectF(coverLeft, coverTop, coverLeft + songCoverSize, coverTop + songCoverSize)
-            drawCover(canvas, art, coverRect, 34f)
+            drawCover(canvas, art, coverRect)
 
             val metaPaintAlign = when (align) {
                 CardAlign.LEFT -> Paint.Align.LEFT
@@ -365,7 +365,7 @@ object LyricsCardRenderer {
         if (headerOnTop) {
             // 4a. Header: cover, title, artist
             val artRect = RectF(padX, topPad, padX + artSize, topPad + artSize)
-            drawCover(canvas, art, artRect, 26f)
+            drawCover(canvas, art, artRect)
             val metaX = artRect.right + 30f
             val maxMetaW = w - padX - metaX
             val midY = artRect.centerY()
@@ -392,7 +392,7 @@ object LyricsCardRenderer {
 
             val artX = barX + 36f
             val artY = barY + (barH - artSize) / 2f
-            drawCover(canvas, art, RectF(artX, artY, artX + artSize, artY + artSize), 24f)
+            drawCover(canvas, art, RectF(artX, artY, artX + artSize, artY + artSize))
 
             val brandH = 44f
             val tagW = brandH * BRAND_ASPECT
@@ -458,20 +458,15 @@ object LyricsCardRenderer {
     }
 
     private fun typefaceForCard(context: Context, font: CardFont, bold: Boolean): Typeface {
-        val loaded = runCatching {
-            when (font) {
-                CardFont.WIDE, CardFont.MUSIC ->
-                    ResourcesCompat.getFont(context, if (bold) R.font.montserrat_extrabold else R.font.montserrat_bold)
-                CardFont.FUN ->
-                    ResourcesCompat.getFont(context, if (bold) R.font.plus_jakarta_sans_extrabold else R.font.plus_jakarta_sans_semibold)
-                else -> null
-            }
+        val outfit = runCatching {
+            ResourcesCompat.getFont(context, if (bold) R.font.outfit_extrabold else R.font.outfit_semibold)
         }.getOrNull()
-        if (loaded != null) return loaded
+        // Serif and mono are styles the person picks on purpose; every other card style uses the app font.
+        if (outfit != null && font != CardFont.CLASSY && font != CardFont.RETRO && font != CardFont.SLANTED) return outfit
         val base = when (font) {
             CardFont.CLASSY -> Typeface.SERIF
             CardFont.RETRO -> Typeface.MONOSPACE
-            else -> Typeface.SANS_SERIF
+            else -> outfit ?: Typeface.SANS_SERIF
         }
         val weight = if (bold) 800 else 600
         return if (Build.VERSION.SDK_INT >= 28) {
@@ -626,7 +621,7 @@ object LyricsCardRenderer {
         })
         val pad = 80f
         val top = if (h > 1500f) 260f else 150f
-        drawCover(canvas, art, RectF(pad, top, pad + 132f, top + 132f), 26f)
+        drawCover(canvas, art, RectF(pad, top, pad + 132f, top + 132f))
         val titlePaint = textPaint(bold, 44f, Color.WHITE)
         val artistPaint = textPaint(medium, 36f, Color.argb(175, 255, 255, 255))
         val metaX = pad + 162f
@@ -664,7 +659,7 @@ object LyricsCardRenderer {
         canvas.drawRoundRect(RectF(left, top, w - left, top + cardH), 44f, 44f, textPaint(medium, 1f, Color.argb(105, 0, 0, 0)))
         drawLyrics(canvas, groups, lyric, left + inner, top + inner, karaoke)
         val coverTop = top + inner + lyricH + 36f
-        drawCover(canvas, art, RectF(left + inner, coverTop, left + inner + cover, coverTop + cover), 16f)
+        drawCover(canvas, art, RectF(left + inner, coverTop, left + inner + cover, coverTop + cover))
         val x = left + inner + cover + 28f
         val metaW = w - left - inner - x
         val titlePaint = textPaint(bold, 36f, Color.WHITE)
@@ -709,7 +704,7 @@ object LyricsCardRenderer {
         // Same rounded panel as the Sticker card
         canvas.drawRoundRect(RectF(left - 44f, top - 56f, right + 44f, top + cover + gap + lyricH + 56f), 44f, 44f,
             textPaint(medium, 1f, Color.argb(105, 0, 0, 0)))
-        drawCover(canvas, art, RectF(left, top, left + cover, top + cover), 18f)
+        drawCover(canvas, art, RectF(left, top, left + cover, top + cover))
 
         val midY = top + cover / 2f
         val dot = textPaint(medium, 1f, Color.WHITE)
@@ -838,9 +833,12 @@ object LyricsCardRenderer {
         canvas.drawText(row, x, baseline, edge)
     }
 
-    private fun drawCover(canvas: Canvas, art: Bitmap?, rect: RectF, radius: Float) {
+    /** 3 dp, as everywhere in the app: the card is drawn 1080 px wide, about 360 dp. */
+    private const val COVER_RADIUS = 9f
+
+    private fun drawCover(canvas: Canvas, art: Bitmap?, rect: RectF) {
         canvas.save()
-        canvas.clipPath(Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) })
+        canvas.clipPath(Path().apply { addRoundRect(rect, COVER_RADIUS, COVER_RADIUS, Path.Direction.CW) })
         if (art != null) {
             canvas.drawBitmap(art, centerCrop(art), rect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         } else {
@@ -875,7 +873,8 @@ object LyricsCardRenderer {
         raw.split(Regex(",|&| feat\\.?| ft\\.?| x ", RegexOption.IGNORE_CASE)).firstOrNull()?.trim().orEmpty()
 
     private fun typeface(context: Context, weight: Int): Typeface {
-        val base = Typeface.SANS_SERIF
+        val base = runCatching { ResourcesCompat.getFont(context, R.font.outfit_regular) }.getOrNull()
+            ?: Typeface.SANS_SERIF
         return if (Build.VERSION.SDK_INT >= 28) {
             Typeface.create(base, weight, false)
         } else {

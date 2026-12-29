@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class NowPlayingLayoutTest {
-    @Test fun phoneUsesThreeByFour() = assertEquals(520f, edgeArtHeightDp(390f, 844f), 0.5f)
+    @Test fun phoneUsesTallCover() = assertEquals(573.5f, edgeArtHeightDp(390f, 844f), 0.5f)
     @Test fun squareSourceStaysSquare() = assertEquals(390f, edgeArtHeightDp(390f, 844f, 1f), 0.5f)
 
     @Test fun splitsMovement() {

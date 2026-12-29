@@ -40,6 +40,13 @@ class MixtapeApplication : Application(), ImageLoaderFactory {
         // After Diagnostics: Sentry's crash handler chains to the recorder installed there.
         step("Sentry") { SentryReporting.start(this) }
         step("AppVisibility") { AppVisibility.install(this) }
+        step("DoP") { com.example.playback.dsd.Dop.init(this) }
+        step("AAudioConfig") { com.example.player.aaudio.AAudioConfig.init(this) }
+        step("PlaybackExtras") { com.example.player.PlaybackExtras.init(this) }
+        startupScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(8_000L) // never competes with startup
+            com.example.net.InstallCounter.ping(applicationContext)
+        }
         // Keep Application.onCreate() lean: no Keystore/SharedPreferences or network client init on main thread.
         com.example.player.PlaybackDiagnostics.eventSink = { line ->
             startupScope.launch { PlaybackEventLog.append(applicationContext, line) }
@@ -59,7 +66,7 @@ class MixtapeApplication : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader {
         val isLowRam = DevicePerformanceTier.isLowRamDevice(this)
         val memPercent = if (isLowRam) 0.14 else 0.18
-        val diskBytes = if (isLowRam) 48L * 1024L * 1024L else 80L * 1024L * 1024L
+        val diskBytes = if (isLowRam) 64L * 1024L * 1024L else 200L * 1024L * 1024L
         return ImageLoader.Builder(this)
             .okHttpClient { NetworkResilience.apiClient(callTimeoutSec = 15) }
             .memoryCache {
@@ -112,6 +119,7 @@ class MixtapeApplication : Application(), ImageLoaderFactory {
                 step("WarmAheadTracker") { com.example.player.WarmAheadTracker() }
                 step("BotGuard") { com.example.data.music.potoken.BotGuardTokenGenerator::class.java }
                 step("Update worker") { com.example.update.UpdateWorker.schedulePeriodic(app) }
+                step("Release alerts") { com.example.update.ReleaseAlerts.schedule(app) }
                 step("Launch update check") { com.example.update.UpdateManager.get(app).checkForUpdatesAsync(manual = false) }
             }
         }

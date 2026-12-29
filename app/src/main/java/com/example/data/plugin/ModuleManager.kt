@@ -153,6 +153,8 @@ class ModuleManager(
         var lastError: Throwable? = null
         // Set when the first module was hedged: that backup already ran (and lost or failed), so the loop skips it.
         var hedgedBackupId: String? = null
+        // On High / Auto: the best low-grade answer so far, played only if no other module can do better.
+        var lowGrade: ResolvedPlaybackSource? = null
         for ((index, candidate) in ordered.withIndex()) {
             if (candidate.id == hedgedBackupId) continue
             var module = candidate
@@ -163,7 +165,8 @@ class ModuleManager(
             val attempt = try {
                 // A module that hangs must not hold the whole chain (and the song) hostage.
                 // boxed: a module may legitimately return null, which must not read as a timeout
-                val boxed = withTimeoutOrNull(MODULE_TIMEOUT_MS) {
+                // with a playable stream already in hand, an upgrade may not hold the song back for long
+                val boxed = withTimeoutOrNull(if (lowGrade == null) MODULE_TIMEOUT_MS else UPGRADE_TIMEOUT_MS) {
                     if (backup == null) {
                         listOf(module.resolve(videoId, profile))
                     } else {
@@ -196,13 +199,22 @@ class ModuleManager(
                         lastError = null
                     )
                 }
-                return@withContext Result.success(resolved)
+                if (!StreamGrade.wantsBest(profile) || !StreamGrade.isLow(resolved)) {
+                    return@withContext Result.success(resolved)
+                }
+                if (resolved.candidate.bitrateBps > (lowGrade?.candidate?.bitrateBps ?: -1)) lowGrade = resolved
+                // The primary answered first with a low-grade stream: the hedge was dropped, so the backup still gets a turn.
+                if (module === candidate) hedgedBackupId = null
+                SafeLog.i("ModuleManager", "${module.displayName} gave a low-grade stream for $videoId, trying the next module")
+                continue
             }
 
             val err = attempt.exceptionOrNull()
             if (err != null) lastError = err
             recordModuleFailure(module.id, videoId, err, startedMs)
         }
+
+        lowGrade?.let { return@withContext Result.success(it) }
 
         Result.failure(
             lastError ?: IllegalStateException("All playback modules returned no playable stream for $videoId")
@@ -453,6 +465,8 @@ class ModuleManager(
         private const val MODULE_TIMEOUT_MS = 25_000L
         /** A primary module still silent after this long gets raced by the next one (see [resolveHedged]). */
         private const val HEDGE_AFTER_MS = 6_000L
+        /** Longest wait for a better stream once a low-grade one is already playable. */
+        private const val UPGRADE_TIMEOUT_MS = 8_000L
         private val NOT_THE_MODULES_FAULT = setOf(
             StreamFailureKind.UNAVAILABLE, StreamFailureKind.AGE_RESTRICTED,
             StreamFailureKind.EXPLICIT_UNSUPPORTED, StreamFailureKind.NETWORK

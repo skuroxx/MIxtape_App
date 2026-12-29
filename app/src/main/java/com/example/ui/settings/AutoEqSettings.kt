@@ -99,7 +99,6 @@ fun AutoEqPanel(
     var searching by remember { mutableStateOf(false) }
     var busyLabel by remember { mutableStateOf<String?>(null) }
     var choosing by remember { mutableStateOf(false) }
-    var graphicTab by remember { mutableStateOf(false) }
     val nativeOk = remember { NativeDspJni.available }
 
     val installed: AutoEqProfile? = remember(profile.autoEqProfile) {
@@ -175,15 +174,6 @@ fun AutoEqPanel(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !graphicTab, onClick = { graphicTab = false }, label = { Text("AutoEQ / PEQ") }, modifier = Modifier.weight(1f))
-            FilterChip(selected = graphicTab, onClick = { graphicTab = true }, label = { Text("15-Band Graphic") }, modifier = Modifier.weight(1f))
-        }
-        if (graphicTab) {
-            EqResponseSection(profile = profile, direct = direct, bypass = bypass)
-            GraphicEqSection(profile, !direct && nativeOk, edit)
-            return@Column
-        }
         SettingSwitchRow(
             title = "AutoEq headphone correction",
             description = when {
@@ -234,7 +224,7 @@ fun AutoEqPanel(
             placeholder = { Text("Sennheiser HD 650") },
             singleLine = true,
             trailingIcon = if (searching) {
-                { CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) }
+                { com.example.ui.components.WavyLoadingIndicator(size = 20.dp, contained = false) }
             } else null,
             modifier = Modifier.fillMaxWidth()
         )
@@ -251,7 +241,7 @@ fun AutoEqPanel(
                 onClick = { install(entry) },
                 trailing = {
                     if (busyLabel == entry.label()) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        com.example.ui.components.WavyLoadingIndicator(size = 20.dp, contained = false)
                     } else {
                         Text("Apply", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     }

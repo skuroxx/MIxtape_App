@@ -180,6 +180,20 @@ void PeakLimiter::prepare(const StreamFormat& fmt) noexcept {
     if (l > static_cast<double>(kMaxLookahead)) l = static_cast<double>(kMaxLookahead);
     lookahead_ = static_cast<uint32_t>(l);
     window_ = lookahead_ + 1;
+    average_ = (truePeak_ && window_ > kDetectorDelay) ? window_ - kDetectorDelay : window_;
+    // Hann-windowed sinc, each phase normalised to unity gain at DC.
+    constexpr double kPi = 3.14159265358979323846;
+    for (uint32_t ph = 0; ph < kPhases; ++ph) {
+        const double centre = static_cast<double>(kDetectorDelay - 1) + (ph + 1) / 4.0;
+        double sum = 0.0;
+        for (uint32_t k = 0; k < kTaps; ++k) {
+            const double t = static_cast<double>(k) - centre;
+            const double window = 0.5 + 0.5 * std::cos(kPi * t / (kTaps / 2.0 + 0.5));
+            phase_[ph][k] = std::sin(kPi * t) / (kPi * t) * window;
+            sum += phase_[ph][k];
+        }
+        for (uint32_t k = 0; k < kTaps; ++k) phase_[ph][k] /= sum;
+    }
     fastCoef_ = smoothingCoef(kFastReleaseSeconds, fmt.sampleRate);
     slowCoef_ = smoothingCoef(kSlowReleaseSeconds, fmt.sampleRate);
     busyRiseCoef_ = smoothingCoef(kBusyRiseSeconds, fmt.sampleRate);
@@ -188,14 +202,30 @@ void PeakLimiter::prepare(const StreamFormat& fmt) noexcept {
     reset();
 }
 
+void PeakLimiter::resizeAverage() noexcept {
+    const uint32_t next = (truePeak_ && window_ > kDetectorDelay) ? window_ - kDetectorDelay : window_;
+    if (next == average_) return;
+    // Restart from the lowest value in the old ring: the gain can only go down, never past a pending peak.
+    double low = 1.0;
+    for (uint32_t i = 0; i < average_; ++i)
+        if (avgRing_[i] < low) low = avgRing_[i];
+    average_ = next;
+    for (uint32_t i = 0; i < average_; ++i) avgRing_[i] = low;
+    avgPos_ = 0;
+    avgSum_ = low * static_cast<double>(average_);
+}
+
 void PeakLimiter::reset() noexcept {
     for (uint32_t c = 0; c < kMaxChannels; ++c)
         for (uint32_t i = 0; i < lookahead_; ++i) audio_[c][i] = 0.0;
     audioPos_ = 0;
     dqHead_ = dqCount_ = 0;
-    for (uint32_t i = 0; i < window_; ++i) avgRing_[i] = 1.0;
+    for (uint32_t i = 0; i < average_; ++i) avgRing_[i] = 1.0;
     avgPos_ = 0;
-    avgSum_ = static_cast<double>(window_);
+    avgSum_ = static_cast<double>(average_);
+    for (uint32_t c = 0; c < kMaxChannels; ++c)
+        for (uint32_t i = 0; i < 2 * kTaps; ++i) history_[c][i] = 0.0;
+    historyPos_ = 0;
     frame_ = 0;
     gain_ = 1.0;
     busy_ = 0.0;
@@ -211,7 +241,8 @@ void PeakLimiter::process(const BlockView& blk) noexcept {
     const uint32_t chans = blk.channels < channels_ ? blk.channels : channels_;
     const uint32_t W = window_;
     const uint32_t L = lookahead_;
-    const double invW = 1.0 / static_cast<double>(W);
+    const uint32_t A = average_;
+    const double invA = 1.0 / static_cast<double>(A);
     double minGain = 1.0;
     uint32_t engaged = 0;
 
@@ -221,6 +252,19 @@ void PeakLimiter::process(const BlockView& blk) noexcept {
         for (uint32_t c = 0; c < chans; ++c) {
             const double a = std::fabs(blk.ch[c][i]);
             if (a > peak) peak = a;
+            history_[c][historyPos_] = history_[c][historyPos_ + kTaps] = blk.ch[c][i];
+        }
+        historyPos_ = (historyPos_ + 1 == kTaps) ? 0 : historyPos_ + 1;
+        if (truePeak_) {
+            for (uint32_t c = 0; c < chans; ++c) {
+                const double* x = &history_[c][historyPos_];  // oldest first
+                for (uint32_t ph = 0; ph < kPhases; ++ph) {
+                    double y = 0.0;
+                    for (uint32_t k = 0; k < kTaps; ++k) y += phase_[ph][k] * x[k];
+                    const double a = std::fabs(y);
+                    if (a > peak) peak = a;
+                }
+            }
         }
         const double need = peak > kCeiling ? kCeiling / peak : 1.0;
 
@@ -239,16 +283,16 @@ void PeakLimiter::process(const BlockView& blk) noexcept {
         }
         const double windowMin = dqValue_[dqHead_];
 
-        // 3. Moving average of the minimum over the same W frames: a ramp that lands exactly on the peak.
+        // 3. Moving average of the minimum over A <= W frames: a ramp that lands exactly on the peak.
         avgSum_ += windowMin - avgRing_[avgPos_];
         avgRing_[avgPos_] = windowMin;
-        if (++avgPos_ == W) {
+        if (++avgPos_ == A) {
             avgPos_ = 0;
             double exact = 0.0;  // resync once per revolution so rounding error can never accumulate
-            for (uint32_t k = 0; k < W; ++k) exact += avgRing_[k];
+            for (uint32_t k = 0; k < A; ++k) exact += avgRing_[k];
             avgSum_ = exact;
         }
-        double lookGain = avgSum_ * invW;
+        double lookGain = avgSum_ * invA;
         if (lookGain > 1.0) lookGain = 1.0;
 
         // 4. Programme-dependent release on top of the look-ahead gain (it can only hold the gain lower).

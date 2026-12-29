@@ -15,8 +15,14 @@ val LocalLightweightEffects = compositionLocalOf { false }
 /** "Floating dock navigation" off = the tab bar is docked to the bottom edge instead of floating above it. */
 val LocalFloatingDock = compositionLocalOf { true }
 
-/** "Squircle mini player" off = round cover that slowly spins while playing. */
-val LocalSquircleMiniPlayer = compositionLocalOf { true }
+/** "Square mini player artwork": off (default) = round cover, on = 3 dp square. */
+val LocalSquircleMiniPlayer = compositionLocalOf { false }
+
+/** "Edge to Edge Mini Player Artwork". */
+val LocalMiniEdgeArt = compositionLocalOf { true }
+
+/** "Mini Player Seekbar": how song progress is drawn on the mini player. */
+val LocalMiniSeekStyle = compositionLocalOf { com.example.data.model.MiniSeekStyle.OFF }
 
 /** "Tactile haptics": a small tick on taps of the main player controls and the tab bar. */
 val LocalTactileHaptics = compositionLocalOf { true }

@@ -120,6 +120,9 @@ class PlaylistStore(context: Context) {
                 PlaylistIdentity.isSameImport(it.source, it.sourceId, it.title, result.source, result.sourceId, title)
             }
             refreshed = match != null
+            // A partial read must never shrink a saved playlist: new songs first, then the ones already there.
+            val merged = if (result.complete || match == null) tracks
+                else (tracks + match.tracks).distinctBy { it.videoId }
             saved = SavedPlaylist(
                 id = match?.id ?: UUID.randomUUID().toString(),
                 title = title,
@@ -128,7 +131,7 @@ class PlaylistStore(context: Context) {
                 source = result.source,
                 sourceId = result.sourceId.ifBlank { match?.sourceId.orEmpty() },
                 createdAt = match?.createdAt ?: System.currentTimeMillis(),
-                tracks = tracks
+                tracks = merged
             )
             listOf(saved) + old.filterNot { it.id == match?.id }
         }

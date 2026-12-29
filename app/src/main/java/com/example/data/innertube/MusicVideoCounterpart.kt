@@ -22,12 +22,28 @@ object MusicVideoCounterpart {
     data class Entry(val videoId: String, val type: String?)
 
     /** [videoId] to play as the music video, and whether the requested track itself is audio only (a still cover). */
-    data class Decision(val videoId: String?, val ownIsAudioOnly: Boolean, val ownType: String? = null)
+    data class Decision(
+        val videoId: String?,
+        val ownIsAudioOnly: Boolean,
+        val ownType: String? = null,
+        /** The kind of video [videoId] is. */
+        val videoType: String? = null
+    )
 
     /** A search result is a usable music video when it is not an auto-generated "- Topic" upload and its full title holds the song's [wantedCore] title. */
     fun isCandidate(title: String, channel: String, wantedCore: String): Boolean =
         !channel.trim().endsWith("- Topic", ignoreCase = true) &&
             (wantedCore.length < 3 || title.lowercase().filter { it.isLetterOrDigit() }.contains(wantedCore))
+
+    /** The artist's own (or VEVO) upload that calls itself the official video, not a lyric or audio cut. */
+    fun looksOfficial(title: String, channel: String, artist: String): Boolean {
+        val t = title.lowercase()
+        val ch = channel.lowercase().filter { it.isLetterOrDigit() }
+        val a = artist.lowercase().filter { it.isLetterOrDigit() }
+        val ownChannel = ch.endsWith("vevo") || (a.length >= 2 && ch.contains(a))
+        val saysVideo = t.contains("official video") || t.contains("official music video") || t.contains("official mv")
+        return ownChannel && saysVideo && listOf("lyric", "audio", "visualizer", "visualiser").none { it in t }
+    }
 
     private val notTheVideo = listOf("lyric", "audio", "visualizer", "visualiser", "live", "cover", "remix", "slowed", "sped up", "reverb", "karaoke", "instrumental", "reaction", "8d", "nightcore")
 
@@ -105,6 +121,49 @@ object MusicVideoCounterpart {
             ?.mapNotNull { entryOf(it.obj()?.get("counterpartRenderer").obj()?.get("playlistPanelVideoRenderer").obj()) }
             .orEmpty()
         val best = (listOf(own) + counterpart).filter { rank(it.type) < 99 }.minByOrNull { rank(it.type) }
-        return Decision(videoId = best?.videoId, ownIsAudioOnly = own.type == ATV, ownType = own.type)
+        return Decision(videoId = best?.videoId, ownIsAudioOnly = own.type == ATV, ownType = own.type, videoType = best?.type)
+    }
+
+    /**
+     * Inverse of [decide]: when a playlist/search/home item points to a music video (OMV/UGC/OFFICIAL_SOURCE)
+     * that has an official audio-only Art Track (`MUSIC_VIDEO_TYPE_ATV`) counterpart, returns that ATV videoId.
+     * Playing the ATV studio track keeps timestamps aligned with LRCLIB/Spotify/Musixmatch synced lyrics
+     * (matching SimpMusic, OuterTune, Metrolist, and LastWave). Returns null if already ATV or no ATV exists.
+     */
+    fun audioCounterpartId(rawNextJson: String, requestedVideoId: String): String? {
+        val root = runCatching { json.parseToJsonElement(rawNextJson) }.getOrNull() ?: return null
+        val wrapper = findWrapper(root, requestedVideoId) ?: return null
+        val own = entryOf(wrapper["primaryRenderer"].obj()?.get("playlistPanelVideoRenderer").obj())
+            ?: return null
+        if (own.type == ATV) return null
+        val counterparts = (wrapper["counterpart"] as? JsonArray)
+            ?.mapNotNull { entryOf(it.obj()?.get("counterpartRenderer").obj()?.get("playlistPanelVideoRenderer").obj()) }
+            .orEmpty()
+        return counterparts.firstOrNull { it.type == ATV && it.videoId.isNotBlank() }?.videoId
+    }
+
+    private val bracketed = Regex("[(\\[{].*?[)\\]}]")
+    private val videoWords = Regex("\\b(official|music|video|lyrical|lyrics?|audio|full song|4k|hd)\\b")
+    private val otherVersions = listOf("remix", "slowed", "sped up", "reverb", "live", "cover", "karaoke", "instrumental", "lofi", "8d")
+
+    private fun squash(s: String) = s.lowercase().filter { it.isLetterOrDigit() || Character.getType(it) == Character.NON_SPACING_MARK.toInt() || Character.getType(it) == Character.COMBINING_SPACING_MARK.toInt() }
+
+    /** A title search would find the song by: no brackets, no "official video", nothing after a "|". */
+    fun searchTitle(videoTitle: String): String = videoTitle.substringBefore('|').lowercase()
+        .replace(bracketed, " ").replace(videoWords, " ").replace(Regex("\\s+"), " ").trim()
+
+    /** The catalogue song a music video is for, or null when no hit is clearly the same recording. */
+    fun bestSong(songs: List<com.example.data.model.TrackItem>, videoTitle: String, channel: String, durationSec: Int): com.example.data.model.TrackItem? {
+        val wanted = squash(videoTitle)
+        val who = wanted + squash(channel)
+        fun diff(t: com.example.data.model.TrackItem) =
+            if (durationSec > 0 && t.durationSeconds > 0) kotlin.math.abs(t.durationSeconds - durationSec) else 30
+        return songs.filter { song ->
+            val title = squash(song.title.replace(bracketed, " "))
+            val artists = song.artist.split(',', '&').map { squash(it) }.filter { it.length >= 3 }
+            val lower = song.title.lowercase()
+            title.length >= 2 && wanted.contains(title) && artists.any { who.contains(it) } && diff(song) <= 60 &&
+                otherVersions.none { lower.contains(it) && !videoTitle.lowercase().contains(it) }
+        }.minByOrNull { diff(it) }
     }
 }

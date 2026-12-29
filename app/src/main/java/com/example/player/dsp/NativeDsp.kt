@@ -15,6 +15,7 @@ import com.example.audio.eq.EqRouting
 import com.example.audio.eq.PcmFallback
 import com.example.audio.eq.OutputKind
 import com.example.audio.eq.ResolvedEq
+import com.example.audio.eq.StudioClarity
 import com.example.data.model.ExperimentalSettings
 import com.example.player.AudioVisualizerProcessor
 import com.example.player.DjFilterAudioProcessor
@@ -164,7 +165,7 @@ internal object NativeDspControl {
             val active = SoundEngine.resolveActive(c, detected)
             val kind = active.kind
             val resolved = active.profile
-            val eff = EqPipeline.effective(resolved, normDb, c.direct)
+            val eff = EqPipeline.effective(resolved, normDb, c.direct, c.studioClarity, c.bassPunch, c.clarityStrength)
             // Shared headroom: gain stage + loudest EQ boost + enabled effects, kept inside the final limiter's budget.
             val limiterMissing = unprotectedSinks.get() > 0
             val plan = if (eff.bypass) HeadroomPlanner.NONE else HeadroomPlanner.plan(
@@ -228,12 +229,18 @@ object EqPipeline {
     /** Sample rate the strength preamp and the graph are evaluated at (the result barely depends on it). */
     const val REFERENCE_RATE = 48000
 
-    fun effective(r: ResolvedEq, normalizationDb: Float, direct: Boolean): EffectiveEq {
+    fun effective(
+        r: ResolvedEq, normalizationDb: Float, direct: Boolean, clarity: Boolean = false,
+        bass: com.example.audio.eq.BassPunch = com.example.audio.eq.BassPunch.OFF,
+        clarityStrength: Float = 1f
+    ): EffectiveEq {
         val gains = if (r.eqEnabled) FloatArray(PRESET_CENTERS_HZ.size) { SoundEngine.gainAt(r.eqPreset, PRESET_CENTERS_HZ[it]) } else null
-        return EffectiveEq.build(
+        val base = EffectiveEq.build(
             r.autoEq, r.autoEqStrength, r.custom, PRESET_CENTERS_HZ, gains, r.eqEnabled,
             r.preampDb, normalizationDb, direct, REFERENCE_RATE
         )
+        val toned = if (clarity) base.withExtra(StudioClarity.filters(clarityStrength)) else base
+        return toned.withExtra(bass.filters)
     }
 }
 
@@ -538,6 +545,7 @@ class NativeDspRenderersFactory(
                 listOfNotNull<AudioProcessor>(
                     NativeDspProcessor(context, DspRole.FRONT, link, deckId),
                     ExperimentalAudioProcessor(link),
+                    com.example.player.StereoToolsAudioProcessor(),
                     djFilter,
                     NativeDspProcessor(context, DspRole.FINAL, link, deckId),
                     AudioVisualizerProcessor()
@@ -545,6 +553,7 @@ class NativeDspRenderersFactory(
             )
             .build()
         // Passes everything through to systemSink unless Settings > Direct USB output is on and a USB DAC is present.
-        return com.example.player.usb.UsbDirectAudioSink(context, systemSink)
+        // USB direct wins when both are on; AAudio is the next choice, and both fall back to systemSink.
+        return com.example.player.usb.UsbDirectAudioSink(context, com.example.player.aaudio.AAudioSink(systemSink))
     }
 }

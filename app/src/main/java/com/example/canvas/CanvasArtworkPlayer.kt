@@ -90,24 +90,25 @@ fun CanvasArtworkPlayer(
 
     val scrimBrush = remember(gradientBlur, blendColor) {
         if (gradientBlur) {
-            // Keep the hero artwork sharp and crystal-clear down through ~74% of the frame,
-            // then softly dissolve the lower lip into the dark lower backdrop (matching Kill Bill aesthetic).
+            // LastWave-style smooth artwork melt: crisp and sharp down to ~54%,
+            // then a velvety color-tinted fade seamlessly into the dark control zone.
             Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = 0.42f),
-                0.12f to Color.Black.copy(alpha = 0.10f),
-                0.22f to Color.Transparent,
-                0.72f to Color.Transparent,
-                0.84f to blendColor.copy(alpha = 0.36f),
-                0.94f to blendColor.copy(alpha = 0.78f),
-                1f to blendColor.copy(alpha = 0.96f)
+                0f to Color.Black.copy(alpha = 0.22f),
+                0.12f to Color.Transparent,
+                0.52f to Color.Transparent,
+                0.66f to blendColor.copy(alpha = 0.38f),
+                0.78f to blendColor.copy(alpha = 0.80f),
+                0.90f to blendColor.copy(alpha = 0.96f),
+                1f to blendColor
             )
         } else {
+            // Spotify-style Canvas: the video fills the screen, sharp, with only a soft black fade behind the controls.
             Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = 0.42f),
-                0.14f to Color.Black.copy(alpha = 0.08f),
-                0.24f to Color.Transparent,
-                0.76f to Color.Transparent,
-                0.90f to Color.Black.copy(alpha = 0.56f),
+                0f to Color.Black.copy(alpha = 0.35f),
+                0.14f to Color.Transparent,
+                0.52f to Color.Transparent,
+                0.72f to Color.Black.copy(alpha = 0.50f),
+                0.86f to Color.Black.copy(alpha = 0.80f),
                 1f to Color.Black.copy(alpha = 0.92f)
             )
         }

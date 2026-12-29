@@ -11,6 +11,9 @@ sealed interface SettingsRoute {
     data object Main : SettingsRoute
 
     @Serializable
+    data object Connections : SettingsRoute
+
+    @Serializable
     data object Appearance : SettingsRoute
 
     @Serializable

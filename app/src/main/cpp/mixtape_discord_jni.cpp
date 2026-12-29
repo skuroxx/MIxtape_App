@@ -174,6 +174,12 @@ Java_com_example_integrations_discord_SocialSdkNativeBridge_nativeUpdateRichPres
         activity.SetAssets(std::move(assets));
     }
 
+    // shown to other people on the profile card; Discord never shows your own buttons to you
+    discordpp::ActivityButton get_app;
+    get_app.SetLabel("Get Mixtape");
+    get_app.SetUrl("https://1ff734e3.mixtape-web-aju.pages.dev/");
+    activity.AddButton(std::move(get_app));
+
     if (start_ms > 0 || end_ms > 0) {
         discordpp::ActivityTimestamps timestamps;
         if (start_ms > 0) {

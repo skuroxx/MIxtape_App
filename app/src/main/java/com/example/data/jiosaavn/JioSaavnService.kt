@@ -26,6 +26,8 @@ data class JioSaavnResolvedStream(
     val durationSeconds: Int?,
     val qualityTier: Int?,
     val requestHeaders: Map<String, String>,
+    /** Size of the whole file, 0 when the CDN does not say. */
+    val contentLengthBytes: Long = 0L,
 )
 
 /**
@@ -205,13 +207,14 @@ class JioSaavnService (
                         directUrl.startsWith("https://") || directUrl.startsWith("http://") -> directUrl
                         else -> ""
                     }
-                    val best = selectRendition(
+                    var length = 0L
+                    val best = renditions(
                         decryptedUrl = decryptedUrl,
                         supports320 = moreInfo.optString("320kbps", details.optString("320kbps")).equals("true", ignoreCase = true),
                         maxBitrateKbps = maxBitrateKbps,
-                    ) ?: return@withContext null
-
-                    if (best.url in excludedUrls) return@withContext null
+                    ).firstOrNull { option ->
+                        option.url !in excludedUrls && probe(option.url)?.also { length = it } != null
+                    } ?: return@withContext null
                     val duration = moreInfo.optString("duration").toIntOrNull()
                         ?: details.optString("duration").toIntOrNull()
                         ?: match.durationSeconds
@@ -235,7 +238,9 @@ class JioSaavnService (
                         bitrateKbps = best.bitrateKbps,
                         durationSeconds = duration,
                         qualityTier = tier,
-                        requestHeaders = headers,
+                        // only what a media request needs, not the catalogue API's cookie and XHR headers
+                        requestHeaders = headers.filterKeys { it == "User-Agent" || it == "Referer" },
+                        contentLengthBytes = length,
                     )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -392,20 +397,30 @@ class JioSaavnService (
 
     private data class Rendition(val url: String, val bitrateKbps: Int?)
 
-    private fun selectRendition(
+    /** The file's size if the CDN serves [url] (0 if it does not say), or null when it does not. */
+    private fun probe(url: String): Long? = runCatching {
+        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).header("Range", "bytes=0-1").build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) null
+            else response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: 0L
+        }
+    }.getOrNull()
+
+    /** The files worth trying, best first. */
+    private fun renditions(
         decryptedUrl: String,
         supports320: Boolean,
         maxBitrateKbps: Int?,
-    ): Rendition? {
-        if (decryptedUrl.isBlank()) return null
-        val parsed = runCatching { java.net.URL(decryptedUrl) }.getOrNull() ?: return null
+    ): List<Rendition> {
+        if (decryptedUrl.isBlank()) return emptyList()
+        val parsed = runCatching { java.net.URL(decryptedUrl) }.getOrNull() ?: return emptyList()
         if (!parsed.protocol.equals("https", ignoreCase = true) ||
             !parsed.host.lowercase(Locale.ROOT).endsWith(".saavncdn.com")
-        ) return null
+        ) return emptyList()
         val match = RENDITION_REGEX.find(decryptedUrl)
         if (match == null) {
             // An unknown rendition cannot safely satisfy a strict Data Saver cap.
-            return if (maxBitrateKbps == null) Rendition(decryptedUrl, null) else null
+            return if (maxBitrateKbps == null) listOf(Rendition(decryptedUrl, null)) else emptyList()
         }
 
         val originalKbps = match.groupValues[1].toInt()
@@ -416,12 +431,9 @@ class JioSaavnService (
             supports320 -> 320
             else -> originalKbps
         }
-        val selectedUrl = if (targetKbps != originalKbps) {
-            decryptedUrl.replaceRange(match.range, "_$targetKbps.$extension")
-        } else {
-            decryptedUrl
-        }
-        return Rendition(selectedUrl, targetKbps)
+        // the wanted rendition, then the lower ones in case this song never got it
+        return (listOf(targetKbps) + listOf(160, 96).filter { it < targetKbps })
+            .map { kbps -> Rendition(decryptedUrl.replaceRange(match.range, "_$kbps.$extension"), kbps) }
     }
 
     private companion object {

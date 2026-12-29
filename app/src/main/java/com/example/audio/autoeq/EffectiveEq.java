@@ -68,6 +68,15 @@ public final class EffectiveEq {
         return new EffectiveEq(out, gain, presetEnabled || autoEq != null || custom != null, false);
     }
 
+    /** This EQ with [extra] filters after it. Unchanged while bypassed, so no bypass mode can be overridden. */
+    public EffectiveEq withExtra(List<AutoEqFilter> extra) {
+        if (bypass || extra.isEmpty()) return this;
+        List<AutoEqFilter> out = new ArrayList<>(filters);
+        out.addAll(extra);
+        while (out.size() > MAX_BANDS) out.remove(out.size() - 1);
+        return new EffectiveEq(out, gainDb, true, false);
+    }
+
     /** Applied filter response (dB) at each frequency. The gain stage is a flat offset and is not included. */
     public double[] responseDb(double[] freqsHz, int sampleRate) {
         double[] r = new double[freqsHz.length];

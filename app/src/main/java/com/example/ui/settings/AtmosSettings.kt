@@ -46,7 +46,7 @@ fun AtmosSettingsSection(
     val compat = engineState.compatibility
     val urlOk = AtmosConfig.from(true, settings.atmosAddonUrl) != null
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         SettingSwitchRow(
             title = "Dolby Atmos",
             description = when {

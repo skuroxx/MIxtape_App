@@ -45,6 +45,7 @@ bool Engine::prepare(const StreamFormat& fmt, PcmEncoding outEncoding) noexcept 
     const double fadeFrames = std::fmax(1.0, 0.005 * fmt.sampleRate);  // 5 ms
     fadeStep_ = 1.0 / fadeFrames;
     lookaheadFrames_.store(lookahead_, std::memory_order_relaxed);
+    ditherState_ = kDitherSeed;
     clearDryDelay();
 
     params_ = Params{};
@@ -87,6 +88,7 @@ void Engine::resetStages() noexcept {
 void Engine::reset() noexcept {
     if (!prepared_) return;
     mix_ = wantWet_ ? 1.0 : 0.0;
+    ditherState_ = kDitherSeed;
     clearDryDelay();  // a seek must not leak audio from the old position
     resetStages();
 }
@@ -238,7 +240,8 @@ void Engine::processChunk(const uint8_t* in, uint8_t* out, uint32_t frames) noex
     }
     mixPermille_.store(static_cast<uint32_t>(mix_ * 1000.0 + 0.5), std::memory_order_relaxed);
 
-    pcm::fromPlanar(outEnc_, wet, out);
+    if (outEnc_ == PcmEncoding::kPcm16) pcm::fromPlanarDither16(wet, out, ditherState_);
+    else pcm::fromPlanar(outEnc_, wet, out);
 
     if (mix_ == 0.0 && target == 0.0) resetStages();  // fade-out finished: go cold
 }

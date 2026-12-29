@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.composed
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -90,12 +91,14 @@ data class GlassNavItem(
 )
 
 // ---- Floating dock layout: mini player pill above a translucent liquid glass tab pill + round search button ----
-private val BarHeight = 60.dp
-private val EdgeMargin = 16.dp
-/** Width of the three-tab pill: room for two icons and one icon with its name. */
-private val NavPillWidth = 248.dp
+private val BarHeight = 64.dp
+/** Side margins: the tab pill sits in from the wider mini player. */
+private val NavMargin = 26.dp
+private val MiniMargin = 14.dp
+/** Width of the three-tab pill: generous room for two icons and one icon with its label (e.g. "Library"). */
+private val NavPillWidth = 400.dp
 private val RowGap = 10.dp
-private val StackGap = 6.dp
+private val StackGap = 8.dp
 private val BottomGap = 12.dp
 private val PillInset = 4.dp
 
@@ -166,6 +169,42 @@ fun Modifier.frostedGlass(hazeState: HazeState): Modifier = this
     )
     .background(FrostedSheenBrush)
 
+/**
+ * Clear glass: what is behind stays sharp and uncoloured, bent a little at the rim, with one bright hairline.
+ * No tint wash, scrim or sheen. Below Android 12, or with blur turned off, a plain translucent fill keeps text readable.
+ */
+fun Modifier.clearGlass(hazeState: HazeState, shape: androidx.compose.ui.graphics.Shape): Modifier = composed {
+    val caps = com.example.ui.theme.rememberDeviceCapabilities()
+    val solid = com.example.ui.theme.LocalSolidMaterial.current
+    val surface = MaterialTheme.colorScheme.surface
+    val style = remember(shape) {
+        GlassStyle.clear.then {
+            shape(shape as? RoundedCornerShape ?: RoundedCornerShape(24.dp))
+            backgroundColor(Color.Transparent)
+            tint(Color.White.copy(alpha = 0.01f))
+            specularIntensity(0.60f)
+            ambientResponse(0.30f)
+            edgeSoftness(0.8.dp)
+            edgeShadow(Color.Black.copy(alpha = 0.10f))
+            optics(
+                GlassOptics.clear.copy(
+                    refractionStrength = 0.65f,
+                    refractionDisplacement = 18.dp,
+                    blurRadius = OpticalSizeValue.Fixed(0.5.dp)
+                )
+            )
+        }
+    }
+    val live = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && caps.canUseRenderEffectBlur && !solid
+    this
+        .clip(shape)
+        .then(
+            if (live) Modifier.hazeGlass(input = HazeInput.Sources(state = hazeState), style = style)
+            else Modifier.background(surface.copy(alpha = 0.82f))
+        )
+        .border(0.8.dp, SliderBorderBrush, shape)
+}
+
 /** True while a list flings fast: the dock swaps its blur for a cheap translucent surface (see NavBarScrollState). */
 val LocalGlassFrozen = androidx.compose.runtime.compositionLocalOf { false }
 
@@ -177,7 +216,7 @@ fun GlassFreezeProvider(state: NavBarScrollState, content: @Composable () -> Uni
 
 fun Modifier.translucentLiquidGlass(hazeState: HazeState, shape: androidx.compose.ui.graphics.Shape = CircleShape): Modifier =
     composed {
-        val material3Ui = false // clear glass in every theme
+        val material3Ui = com.example.ui.theme.LocalMaterial3Ui.current
         if (material3Ui) {
             return@composed this
                 .shadow(elevation = 6.dp, shape = shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.30f))
@@ -188,7 +227,7 @@ fun Modifier.translucentLiquidGlass(hazeState: HazeState, shape: androidx.compos
         // v65: one frosted-glass recipe shared with the mini player and the player's bottom row (see MxGlass.kt).
         // Real Haze blur, no lens refraction and no specular rim (those drew the white ring), a song-tinted hairline,
         // and it freezes to a cheap smoked fill during fast flings / on weak devices / in solid mode.
-        this.hazeFrosted(hazeState, shape, blurDp = 2, clear = true)
+        this.clearGlass(hazeState, shape)
     }
 
 /**
@@ -214,7 +253,7 @@ fun LiquidGlassDock(
     miniPlayer: @Composable (compact: () -> Float) -> Unit
 ) {
     if (items.size < 2) return
-    val material3Ui = false // clear glass in every theme
+    val material3Ui = com.example.ui.theme.LocalMaterial3Ui.current
     if (material3Ui) {
         val density = LocalDensity.current
         val swipeUpPx = with(density) { 36.dp.toPx() }
@@ -298,16 +337,18 @@ fun LiquidGlassDock(
     )
 
     val floating = com.example.ui.theme.LocalFloatingDock.current
-    // floating: inset pill with a gap under it. docked: flush to the screen edge with squarer corners.
-    val pillShape: androidx.compose.ui.graphics.Shape = if (floating) RoundedCornerShape(28.dp) else RoundedCornerShape(20.dp)
-    val sideMargin = if (floating) EdgeMargin else 6.dp
+    // floating: full pill matching the slider pill. docked: flush to the screen edge with 24 dp top corners.
+    val pillShape: androidx.compose.ui.graphics.Shape = if (floating) CircleShape else RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    val navMargin = if (floating) NavMargin else 0.dp
+    val miniMargin = if (floating) MiniMargin else 8.dp
 
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val rowWidth = maxWidth - sideMargin * 2
-        val pillFullWidth = minOf(rowWidth, NavPillWidth)
+        val rowWidth = maxWidth - navMargin * 2
+        val pillFullWidth = rowWidth
         val pillFullPx = with(density) { pillFullWidth.toPx() }.roundToInt()
         val barPx = with(density) { BarHeight.toPx() }
         val gapPx = with(density) { RowGap.toPx() }
+        val insetPx = with(density) { (navMargin - miniMargin).toPx() }
         val miniFullPx = with(density) { LiquidMiniPlayerHeight.toPx() }
         val stackPx = with(density) { (BarHeight + StackGap).toPx() }
 
@@ -341,8 +382,6 @@ fun LiquidGlassDock(
                 }
                 .navigationBarsPadding()
                 .padding(
-                    start = sideMargin,
-                    end = sideMargin,
                     bottom = if (floating) BottomGap else 4.dp
                 )
         ) {
@@ -354,10 +393,10 @@ fun LiquidGlassDock(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .padding(bottom = StackGap)
+                        .padding(start = miniMargin, end = miniMargin, bottom = StackGap)
                         // narrower by the search circle while collapsed, so it sits beside the circle
                         .layout { measurable, c ->
-                            val w = (c.maxWidth - ((barPx + gapPx) * collapse.value).roundToInt()).coerceAtLeast(0)
+                            val w = (c.maxWidth - ((barPx + gapPx + insetPx) * collapse.value).roundToInt()).coerceAtLeast(0)
                             // and shrinks to the height of that circle, so the two sit level
                             val h = (miniFullPx + (barPx - miniFullPx) * collapse.value).roundToInt()
                             val placeable = measurable.measure(
@@ -374,6 +413,7 @@ fun LiquidGlassDock(
             Box(
                 Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = navMargin)
                     .height(BarHeight)
                     // the pill narrows towards the right and becomes the round search button
                     .layout { measurable, c ->
@@ -546,8 +586,6 @@ private fun GlassTabRow(
             }
     ) {
         val tabPx = with(density) { (maxWidth / count).toPx() }
-        val heightPx = with(density) { maxHeight.toPx() }
-        val lensRimPx = with(density) { 14.dp.toPx() }   // bevel width kept proportional to the 56dp nav pill
 
         // lens size follows the press "lift" and the gel stretch, read only while drawing
         val lensStretch = { maxOf(stretchAnim.value, min(abs(slot.velocity) * 0.035f, 0.34f)) }
@@ -555,62 +593,36 @@ private fun GlassTabRow(
         // volume is kept: the longer the lens, the flatter it gets
         val lensScaleY = { (1f + 0.06f * lift) * (1f - lensStretch() * 0.45f) }
         val lensDir = { if (abs(slot.velocity) > 0.05f) (if (slot.velocity > 0f) 1f else -1f) else stretchDir }
-        // Scaling around the TRAILING edge makes the leading edge run ahead (gel stretch); the centre moves with it.
-        val lensCenterX = {
-            val w = tabPx * lensScaleX()
-            val left = slot.value * tabPx
-            if (lensDir() > 0f) left + w / 2f else left + tabPx - w / 2f
-        }
-
-        // Glass body: the same Haze liquid glass as the navbar, or clean static solid pill when solid mode is on
+        // Liquid glass lens: the pill has a lit rim and bends the icons and labels under its edge (AGSL, Android 13+)
         val solidNav = com.example.ui.theme.LocalSolidMaterial.current
+        // Totally translucent borderless liquid glass slider pill (no rim/border).
+        val pillFill = if (solidNav) MaterialTheme.colorScheme.secondaryContainer else navInk().copy(alpha = 0.10f)
         Box(
             Modifier
                 .size(maxWidth / count, maxHeight)
                 .graphicsLayer {
                     translationX = slot.value * tabPx
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (lensDir() > 0f) 0f else 1f, 0.5f)
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
                     scaleX = lensScaleX()
                     scaleY = lensScaleY()
                     alpha = sliderAlpha
                 }
                 .clip(CircleShape)
-                .then(
-                    when {
-                        solidNav -> Modifier.background(if (lightNav) Color(0xFFE2E4EC) else Color(0xFF2B2E36))
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                            Modifier.hazeGlass(input = HazeInput.Sources(state = hazeState), style = SliderLensGlassStyle)
-                        else -> Modifier.background(Color.White.copy(alpha = 0.12f))
-                    }
-                )
-                .then(if (lightNav && !solidNav) Modifier.background(Color.White.copy(alpha = 0.72f)) else Modifier)
-                .then(
-                    if (solidNav) Modifier
-                    else Modifier
-                        .background(SliderSheenBrush)
-                        .border(0.9.dp, SliderBorderBrush, CircleShape) // thin lit rim = liquid glass edge
-                )
+                .background(pillFill)
+                .border(1.dp, navInk().copy(alpha = 0.10f), CircleShape)
         )
 
-        // The tab icons / labels are refracted by the kit's glass-lens shader in glass mode, or clean static in solid mode.
-        Row(
-            Modifier
-                .fillMaxSize()
-                .then(
-                    if (solidNav) Modifier else Modifier.glassLens(
-                        centerX = { lensCenterX() },
-                        centerY = { heightPx / 2f },
-                        halfWidth = { tabPx / 2f * lensScaleX() },
-                        halfHeight = { heightPx / 2f * lensScaleY() },
-                        strength = { sliderAlpha },
-                        rimPx = lensRimPx,
-                        bend = 0.40f,
-                        dispersion = 0.04f,
-                        zoom = 1.03f,
-                        shine = 0.12f
-                    )
-                )
-        ) {
+        val rimPx = with(density) { 14.dp.toPx() }
+        val heightPx = with(density) { maxHeight.toPx() }
+        val refraction = if (solidNav) Modifier else Modifier.glassLens(
+            centerX = { (slot.value + 0.5f) * tabPx },
+            centerY = { heightPx / 2f },
+            halfWidth = { tabPx / 2f * lensScaleX() },
+            halfHeight = { heightPx / 2f * lensScaleY() },
+            strength = { sliderAlpha * (0.45f + 0.35f * lift) },
+            rimPx = rimPx
+        )
+        Row(Modifier.fillMaxSize().then(refraction)) {
             items.forEachIndexed { index, item ->
                 NavTab(
                     item = item,
@@ -645,7 +657,7 @@ private fun NavTab(
     // proximity is read inside graphicsLayer, so sliding never recomposes the tabs (smooth at 60/120 fps)
     fun proximity(): Float = (1f - abs(slot.value - index)).coerceIn(0f, 1f) * sliderAlpha()
 
-    Row(
+    Column(
         modifier = modifier
             .fillMaxHeight()
             .testTag(item.testTag)
@@ -654,41 +666,22 @@ private fun NavTab(
                 selected = isSelected
                 onClick(label = item.label) { onTap(); true }
             },
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = item.icon,
-                contentDescription = null,
-                tint = selectedColor.copy(alpha = 0.82f),
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - proximity() }
-            )
-            Icon(
-                imageVector = item.selectedIcon,
-                contentDescription = null,
-                tint = selectedColor,
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = proximity() }
-            )
-        }
-        // The label grows out of the icon as the bubble arrives (width read in layout: no recomposition)
+        Icon(
+            imageVector = item.selectedIcon,
+            contentDescription = null,
+            tint = selectedColor,
+            modifier = Modifier.size(24.dp)
+        )
+        Spacer(Modifier.height(2.dp))
         Text(
             text = item.label,
             color = selectedColor,
-            style = MaterialTheme.typography.labelLarge.opticallyCentred(20f),
-            fontSize = 13.sp,
+            style = MaterialTheme.typography.labelMedium.opticallyCentred(16f),
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier
-                .layout { measurable, c ->
-                    val placeable = measurable.measure(c.copy(minWidth = 0, maxWidth = androidx.compose.ui.unit.Constraints.Infinity))
-                    // read in layout, so the name grows with the bubble without recomposing
-                    val width = (placeable.width * proximity()).roundToInt()
-                    layout(width, placeable.height) { placeable.place(0, 0) }
-                }
-                .graphicsLayer { alpha = proximity(); clip = true }
-                .padding(start = 6.dp)
+            maxLines = 1
         )
     }
 }

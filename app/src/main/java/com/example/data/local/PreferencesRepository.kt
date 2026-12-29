@@ -64,6 +64,10 @@ class PreferencesRepository(private val context: Context) {
     private val usbDirectFixedVolumeKey = booleanPreferencesKey("usb_direct_fixed_volume")
     private val soundPreampKey = floatPreferencesKey("sound_preamp_db")
     private val soundPureDirectKey = booleanPreferencesKey("sound_pure_direct")
+    private val soundStudioClarityKey = booleanPreferencesKey("sound_studio_clarity")
+    private val soundClarityStrengthKey = androidx.datastore.preferences.core.floatPreferencesKey("sound_clarity_strength")
+    private val soundPreferJioSaavnKey = booleanPreferencesKey("sound_high_stream")
+    private val soundBassPunchKey = stringPreferencesKey("sound_bass_punch_v2")
     private val soundOriginalQualityKey = booleanPreferencesKey("sound_original_quality")
     private val soundPreferUsbKey = booleanPreferencesKey("sound_prefer_usb_dac")
     private val soundHiResKey = booleanPreferencesKey("sound_hires_output")
@@ -162,7 +166,9 @@ class PreferencesRepository(private val context: Context) {
     private val gradientBlurCanvasKey = booleanPreferencesKey("gradient_blur_canvas")
     private val streamMotionArtworkKey = booleanPreferencesKey("stream_motion_artwork")
     private val customCanvasVideoUriKey = stringPreferencesKey("custom_canvas_video_uri")
-    private val miniPlayerSquircleKey = booleanPreferencesKey("mini_player_squircle")
+    private val miniPlayerSquircleKey = booleanPreferencesKey("mini_player_squircle_v2")
+    private val miniSeekStyleKey = stringPreferencesKey("mini_seek_style")
+    private val miniPlayerEdgeArtKey = booleanPreferencesKey("mini_player_edge_art")
     private val resumeLastSessionKey = booleanPreferencesKey("resume_last_session")
     private val resumeAfterInterruptionKey = booleanPreferencesKey("resume_after_interruption")
 
@@ -229,6 +235,10 @@ class PreferencesRepository(private val context: Context) {
         usbDirectFixedVolume = this[usbDirectFixedVolumeKey] ?: defaults.usbDirectFixedVolume,
         soundPreampDb = this[soundPreampKey] ?: defaults.soundPreampDb,
         soundPureDirect = this[soundPureDirectKey] ?: defaults.soundPureDirect,
+        soundStudioClarity = this[soundStudioClarityKey] ?: defaults.soundStudioClarity,
+        soundClarityStrength = this[soundClarityStrengthKey] ?: defaults.soundClarityStrength,
+        soundPreferJioSaavn = this[soundPreferJioSaavnKey] ?: defaults.soundPreferJioSaavn,
+        soundBassPunch = this[soundBassPunchKey] ?: defaults.soundBassPunch,
         soundOriginalQuality = this[soundOriginalQualityKey] ?: defaults.soundOriginalQuality,
         soundPreferUsbDac = this[soundPreferUsbKey] ?: defaults.soundPreferUsbDac,
         soundHiResOutput = this[soundHiResKey] ?: defaults.soundHiResOutput,
@@ -325,6 +335,8 @@ class PreferencesRepository(private val context: Context) {
         streamMotionArtwork = this[streamMotionArtworkKey] ?: defaults.streamMotionArtwork,
         customCanvasVideoUri = this[customCanvasVideoUriKey] ?: defaults.customCanvasVideoUri,
         miniPlayerSquircle = this[miniPlayerSquircleKey] ?: defaults.miniPlayerSquircle,
+        miniSeekStyle = this[miniSeekStyleKey] ?: defaults.miniSeekStyle,
+        miniPlayerEdgeArt = this[miniPlayerEdgeArtKey] ?: defaults.miniPlayerEdgeArt,
         resumeLastSession = this[resumeLastSessionKey] ?: defaults.resumeLastSession,
         resumeAfterInterruption = this[resumeAfterInterruptionKey] ?: defaults.resumeAfterInterruption
     )
@@ -374,6 +386,10 @@ class PreferencesRepository(private val context: Context) {
             prefs[usbDirectFixedVolumeKey] = updated.usbDirectFixedVolume
             prefs[soundPreampKey] = updated.soundPreampDb
             prefs[soundPureDirectKey] = updated.soundPureDirect
+            prefs[soundStudioClarityKey] = updated.soundStudioClarity
+            prefs[soundClarityStrengthKey] = updated.soundClarityStrength
+            prefs[soundPreferJioSaavnKey] = updated.soundPreferJioSaavn
+            prefs[soundBassPunchKey] = updated.soundBassPunch
             prefs[soundOriginalQualityKey] = updated.soundOriginalQuality
             prefs[soundPreferUsbKey] = updated.soundPreferUsbDac
             prefs[soundHiResKey] = updated.soundHiResOutput
@@ -468,6 +484,8 @@ class PreferencesRepository(private val context: Context) {
             prefs[streamMotionArtworkKey] = updated.streamMotionArtwork
             prefs[customCanvasVideoUriKey] = updated.customCanvasVideoUri
             prefs[miniPlayerSquircleKey] = updated.miniPlayerSquircle
+            prefs[miniSeekStyleKey] = updated.miniSeekStyle
+            prefs[miniPlayerEdgeArtKey] = updated.miniPlayerEdgeArt
             prefs[resumeLastSessionKey] = updated.resumeLastSession
             prefs[resumeAfterInterruptionKey] = updated.resumeAfterInterruption
         }

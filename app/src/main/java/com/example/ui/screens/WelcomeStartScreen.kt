@@ -39,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -82,6 +84,22 @@ fun WelcomeStartScreen(
         favoriteArtist?.fallbackAccent ?: Color(0xFF2B55F6)
     }
 
+    // staged entrance: picture, then words, then the slider
+    val intro = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        intro.animateTo(1f, androidx.compose.animation.core.tween(1_100, easing = androidx.compose.animation.core.LinearEasing))
+    }
+    fun stage(from: Float, to: Float) =
+        androidx.compose.animation.core.FastOutSlowInEasing.transform(((intro.value - from) / (to - from)).coerceIn(0f, 1f))
+    val drift by androidx.compose.animation.core.rememberInfiniteTransition(label = "intro").animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(3_200), androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "drift"
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -91,11 +109,27 @@ fun WelcomeStartScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.74f)
-                .align(Alignment.TopCenter),
+                .align(Alignment.TopCenter)
+                .graphicsLayer {
+                    val t = stage(0f, 0.6f)
+                    alpha = t
+                    scaleX = 0.9f + 0.1f * t
+                    scaleY = 0.9f + 0.1f * t
+                    translationY = drift * 6.dp.toPx()
+                },
             contentAlignment = Alignment.BottomCenter
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val radius = size.width * 0.44f
+                // two fine rings breathing around the disc
+                listOf(1.14f to 0.35f, 1.30f to 0.16f).forEach { (grow, fade) ->
+                    drawCircle(
+                        color = accent.copy(alpha = fade),
+                        radius = radius * (grow + 0.02f * drift),
+                        center = Offset(size.width * 0.56f, size.height * 0.54f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx())
+                    )
+                }
                 drawCircle(
                     color = accent,
                     radius = radius,
@@ -133,6 +167,11 @@ fun WelcomeStartScreen(
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 28.dp)
+                .graphicsLayer {
+                    val t = stage(0.35f, 1f)
+                    alpha = t
+                    translationY = (1f - t) * 40.dp.toPx()
+                }
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
