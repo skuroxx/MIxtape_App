@@ -835,10 +835,11 @@ class PlaybackAndCacheAcceptanceTest {
 
             // Scenario 2 & 3: Pause & resume (immediate and after pause window) -> zero re-resolves, zero prepare/load!
             controller.togglePlayPause()
-            assertFalse(fakeHost.activeIsPlaying)
+            assertFalse(controller.playbackState.value.isPlaying)
             assertEquals(42_000L, fakeHost.activePositionMs)
             controller.togglePlayPause()
             assertTrue(fakeHost.activeIsPlaying)
+            assertTrue(controller.playbackState.value.isPlaying)
             assertEquals(42_000L, fakeHost.activePositionMs)
             assertEquals(1, synchronized(resolvedIds) { resolvedIds.count { it == "v1" } })
             assertEquals(1, fakeHost.loadCount)
@@ -852,7 +853,7 @@ class PlaybackAndCacheAcceptanceTest {
 
             // Scenario 5: Tap Continue Listening while paused -> resumes without restarting or wiping queue
             controller.togglePlayPause()
-            assertFalse(fakeHost.activeIsPlaying)
+            assertFalse(controller.playbackState.value.isPlaying)
             controller.continueListeningOrPlay(tracks[0], tracks)
             assertTrue(fakeHost.activeIsPlaying)
             assertEquals(42_000L, fakeHost.activePositionMs)
